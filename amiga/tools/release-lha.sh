@@ -6,7 +6,7 @@
 #     ReleaseDropper/ReleaseDropper.info (tool icon from the app's disk SVG, stack 49152)
 #     ReleaseDropper/groups/<id>/    (--private only: app/private-profiles, keys included)
 #     ReleaseDropper/UP-MCC/         (up_mcc_dist output with its Installer script)
-#     ReleaseDropper/OpenMUI/        (upstream OpenMUI v1.0 release, unmodified, with its Install script and licences)
+#     ReleaseDropper/OpenMUI/        (upstream OpenMUI v1.0 release, with its Install script and licences; its UP- classes replaced by ours)
 #     ReleaseDropper/Fonts/          (Topaz Pro 16 bitmap font for the NFO preview on RTG screens, from amiga/fonts, with its MIT LICENSE)
 #     ReleaseDropper/README, INSTALL.txt
 # OpenMUI: OPENMUI_LHA=<path> or a cached `gh release download` into amiga/build/openmui, sha256 pinned below.
@@ -51,6 +51,12 @@ OM=$(mktemp -d "$STAGE/om.XXXXXX")
 (cd "$OM" && lha -xq "$OPENMUI_LHA")
 [ -f "$OM/UP-OPMUI/OpenMUI/Install" ] && [ -f "$OM/UP-OPMUI/OpenMUI/LICENSE" ] || { echo "OpenMUI archive layout unexpected" >&2; exit 1; }
 cp -R "$OM/UP-OPMUI/OpenMUI" "$D/OpenMUI"
+# The OpenMUI archive bundles older UP- classes that its Install copies to LIBS:MUI; ship ours instead
+for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
+  n=$(basename "$f")
+  [ -f "$D/UP-MCC/Libs/mui/$n" ] || { echo "no UP-MCC/Libs/mui/$n to replace OpenMUI's copy" >&2; exit 1; }
+  cp "$D/UP-MCC/Libs/mui/$n" "$f"
+done
 # PROGDIR:Fonts: the NFO preview opens it by path on RTG screens, so nothing goes to FONTS:
 mkdir -p "$D/Fonts"
 cp -R "$A/fonts/TopazPro.font" "$A/fonts/TopazPro" "$D/Fonts/"
