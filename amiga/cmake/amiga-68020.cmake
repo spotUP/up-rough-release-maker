@@ -22,14 +22,17 @@ endif()
 # I1347: the MUI UI plugin needs the MUI 3.8 SDK headers and libmui.a, which bebbo's amiga-gcc installs only when it was built
 # with the MUI SDK (bebbo/amiga-gcc: `make all SDK=mui`, or `make sdk=mui` after the first install). The SDK is Stefan Stuntz's
 # and carries no redistribution grant in the headers, so it is not vendored. Fail here with the fix instead of deep in a compile.
-foreach(f "m68k-amigaos/ndk-include/libraries/mui.h" "m68k-amigaos/ndk-include/proto/muimaster.h"
-          "m68k-amigaos/ndk-include/clib/muimaster_protos.h" "m68k-amigaos/lib/libmui.a")
-  if(NOT EXISTS "${AMIGA_GCC_ROOT}/${f}")
-    message(FATAL_ERROR "MUI SDK missing: ${AMIGA_GCC_ROOT}/${f} not found. The Amiga build compiles the MUI UI and needs the MUI 3.8 "
+# Header location differs per toolchain: bebbo puts them in ndk-include, AmigaPorts GCC 16 in include. Accept either per header.
+foreach(h "libraries/mui.h" "proto/muimaster.h" "clib/muimaster_protos.h")
+  if(NOT EXISTS "${AMIGA_GCC_ROOT}/m68k-amigaos/ndk-include/${h}" AND NOT EXISTS "${AMIGA_GCC_ROOT}/m68k-amigaos/include/${h}")
+    message(FATAL_ERROR "MUI SDK missing: ${h} not found under ${AMIGA_GCC_ROOT}/m68k-amigaos/ndk-include or /include. The Amiga build compiles the MUI UI and needs the MUI 3.8 "
       "SDK installed into the amiga-gcc toolchain (rebuild bebbo/amiga-gcc with SDK=mui, or copy the MUI includes into "
       "${AMIGA_GCC_ROOT}/m68k-amigaos/ndk-include and libmui.a into ${AMIGA_GCC_ROOT}/m68k-amigaos/lib). See README.md, section Building for the Amiga.")
   endif()
 endforeach()
+if(NOT EXISTS "${AMIGA_GCC_ROOT}/m68k-amigaos/lib/libmui.a")
+  message(FATAL_ERROR "MUI SDK missing: ${AMIGA_GCC_ROOT}/m68k-amigaos/lib/libmui.a not found. See README.md, section Building for the Amiga.")
+endif()
 
 set(CMAKE_C_COMPILER "${AMIGA_GCC_ROOT}/bin/m68k-amigaos-gcc")
 set(CMAKE_CXX_COMPILER "${AMIGA_GCC_ROOT}/bin/m68k-amigaos-c++")
