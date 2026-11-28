@@ -99,6 +99,17 @@ int main(void) {
     CHECK_STR(e.message, "could not reach releases.uprough.net: connection refused");
     CHECK_INT(e.status, 0);
 
+    /* messages name the host of the base_url in use */
+    {
+        rp_rel_cfg other = cfg;
+        other.base_url = "http://other.example:8080/prefix";
+        CHECK_INT(rp_rel_seed(&other, "x", &j, &e), -1);
+        CHECK_STR(e.message, "could not reach other.example:8080: connection refused");
+        setup(500, "{\"error\":\"boom\"}");
+        CHECK_INT(rp_rel_seed(&other, "x", &j, &e), -1);
+        CHECK_STR(e.message, "other.example:8080 returned 500: boom");
+    }
+
     /* POST create */
     setup(200, "{\"releaseNumber\":8,\"revision\":3,\"history\":[]}");
     CHECK_INT(rp_rel_create(&cfg, "{\"code\":\"ABC\"}", &j, &e), 0);

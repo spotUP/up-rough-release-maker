@@ -652,7 +652,7 @@ mod tests {
         srv["backend"] = json!("releases-doorserver");
         srv["server"] = json!({ "baseUrl": "http://127.0.0.1:1", "writeKey": "k" });
         srv["renderer"] = json!("uprough");
-        assert!(seed_state(&srv, Path::new("/o")).unwrap_err().starts_with("could not reach releases.uprough.net: "));
+        assert!(seed_state(&srv, Path::new("/o")).unwrap_err().starts_with("could not reach 127.0.0.1:1: "));
     }
 
     #[test]

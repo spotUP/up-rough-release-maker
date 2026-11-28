@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define HOST "releases.uprough.net"
 
 int rp_url_encode(const char *in, char *out, size_t cap) {
     static const char hex[] = "0123456789ABCDEF";
@@ -22,10 +21,14 @@ int rp_url_encode(const char *in, char *out, size_t cap) {
     return 0;
 }
 
-static void fail(rp_rel_err *e, int status, const char *fmt, const char *a, int n) {
+static void unreachable(rp_rel_err *e, const char *host, const char *why) {
     memset(e, 0, sizeof *e);
-    e->status = status;
-    snprintf(e->message, sizeof e->message, fmt, a ? a : "", n);
+    snprintf(e->message, sizeof e->message, "could not reach %s: %s", host, why ? why : "");
+}
+
+static void bad_code(rp_rel_err *e) {
+    memset(e, 0, sizeof *e);
+    snprintf(e->message, sizeof e->message, "invalid code");
 }
 
 static const char *jstr(const jnode *o, const char *key) {
@@ -38,6 +41,17 @@ enum { M_GET, M_WRITE, M_PUBLISH };
 /* One round trip. M_GET: "returned N: <error|unknown error>", no status on the
  * error. M_WRITE: "<error|returned N>" with status. M_PUBLISH: also reason and
  * (409 only) wordpress_url. Unparsable body counts as {}. */
+/* Host (with any port) of base_url, for error messages. */
+static void host_of(const char *base_url, char *out, size_t cap) {
+    const char *p = strstr(base_url, "://");
+    size_t n;
+    p = p ? p + 3 : base_url;
+    n = strcspn(p, "/");
+    if (n >= cap) n = cap - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+}
+
 static int call(const rp_rel_cfg *c, const char *method, const char *path, const char *ctype,
                 const char *body, size_t body_len, int mode, jnode **out, rp_rel_err *err) {
     char url[600];
@@ -48,11 +62,13 @@ static int call(const rp_rel_cfg *c, const char *method, const char *path, const
     jnode *j;
     char perr[64];
     const char *msg;
+    char host[100];
 
     memset(&resp, 0, sizeof resp);
+    host_of(c->base_url, host, sizeof host);
     if (out) *out = NULL;
     if (snprintf(url, sizeof url, "%s%s", c->base_url, path) >= (int)sizeof url) {
-        fail(err, 0, "could not reach " HOST ": url too long%s", NULL, 0);
+        unreachable(err, host, "url too long");
         return -1;
     }
     if (mode != M_GET) {
@@ -64,7 +80,7 @@ static int call(const rp_rel_cfg *c, const char *method, const char *path, const
 
     if (c->http(c->http_ctx, &req, &resp) != 0) {
         free(resp.body);
-        fail(err, 0, "could not reach " HOST ": %s%.0d", resp.error, 0);
+        unreachable(err, host, resp.error);
         return -1;
     }
     j = resp.body ? json_parse(resp.body, perr, sizeof perr) : NULL;
@@ -75,12 +91,12 @@ static int call(const rp_rel_cfg *c, const char *method, const char *path, const
             char e2[200];
             snprintf(e2, sizeof e2, "%s", msg ? msg : "unknown error");
             memset(err, 0, sizeof *err);
-            snprintf(err->message, sizeof err->message, HOST " returned %d: %s", resp.status, e2);
+            snprintf(err->message, sizeof err->message, "%s returned %d: %s", host, resp.status, e2);
         } else {
             memset(err, 0, sizeof *err);
             err->status = resp.status;
             if (msg) snprintf(err->message, sizeof err->message, "%s", msg);
-            else snprintf(err->message, sizeof err->message, HOST " returned %d", resp.status);
+            else snprintf(err->message, sizeof err->message, "%s returned %d", host, resp.status);
             if (mode == M_PUBLISH && j) {
                 const char *r = jstr(j, "reason"), *w = jstr(j, "wordpressPostUrl");
                 if (r) snprintf(err->reason, sizeof err->reason, "%s", r);
@@ -122,7 +138,7 @@ int rp_rel_exists(const rp_rel_cfg *c, const char *code, int *exists, rp_rel_err
     char path[200];
     jnode *j;
     const jnode *e;
-    if (code_path(code, "/exists", path, sizeof path)) { fail(err, 0, "invalid code%s", NULL, 0); return -1; }
+    if (code_path(code, "/exists", path, sizeof path)) { bad_code(err); return -1; }
     if (call(c, "GET", path, NULL, NULL, 0, M_GET, &j, err) != 0) return -1;
     e = json_get(j, "exists");
     *exists = (e && e->type == J_BOOL && e->num) ? 1 : 0;
@@ -137,13 +153,13 @@ int rp_rel_create(const rp_rel_cfg *c, const char *json_body, jnode **out, rp_re
 int rp_rel_publish(const rp_rel_cfg *c, const char *code, const char *content_type,
                    const char *body, size_t body_len, jnode **out, rp_rel_err *err) {
     char path[200];
-    if (code_path(code, "/publish", path, sizeof path)) { fail(err, 0, "invalid code%s", NULL, 0); return -1; }
+    if (code_path(code, "/publish", path, sizeof path)) { bad_code(err); return -1; }
     return call(c, "POST", path, content_type, body, body_len, M_PUBLISH, out, err);
 }
 
 int rp_rel_delete(const rp_rel_cfg *c, const char *code, jnode **out, rp_rel_err *err) {
     char path[200];
-    if (code_path(code, "", path, sizeof path)) { fail(err, 0, "invalid code%s", NULL, 0); return -1; }
+    if (code_path(code, "", path, sizeof path)) { bad_code(err); return -1; }
     return call(c, "DELETE", path, NULL, NULL, 0, M_WRITE, out, err);
 }
 
@@ -252,7 +268,7 @@ int rp_rel_publish_files(const rp_rel_cfg *c, const char *code, unsigned long bo
         rc = rp_mp_file(&mp, "embedImage", embed_images[i].filename, embed_images[i].data, embed_images[i].len);
     if (rc || rp_mp_finish(&mp, ctype, sizeof ctype)) {
         free(mp.body.data);
-        fail(err, 0, "could not reach " HOST ": out of memory%s", NULL, 0);
+        { char host[100]; host_of(c->base_url, host, sizeof host); unreachable(err, host, "out of memory"); }
         return -1;
     }
     rc = rp_rel_publish(c, code, ctype, mp.body.data, mp.body.len, out, err);

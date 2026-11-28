@@ -1859,9 +1859,9 @@ mod tests {
         let env = Env { profiles_dir: &profiles, output_root: &outf, run: &|_, _, _| Ok(()), progress: &|_| {} };
         let s = json!({"profileId": "uprough", "code": "t", "format": "LHA"});
         let p = preview_outputs_core(&env, &s).unwrap();
-        assert!(p["problems"][0].as_str().unwrap().starts_with("Release history unavailable: could not reach releases.uprough.net: "));
+        assert!(p["problems"][0].as_str().unwrap().starts_with("Release history unavailable: could not reach 127.0.0.1:1: "));
         assert!(p["nfoText"].is_string());
-        assert!(build_release_core(&env, &s, true).unwrap_err().starts_with("could not reach releases.uprough.net: "));
+        assert!(build_release_core(&env, &s, true).unwrap_err().starts_with("could not reach 127.0.0.1:1: "));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1953,7 +1953,7 @@ mod tests {
         };
         let env = Env { profiles_dir: &profiles, output_root: &outf, run: &run, progress: &prog };
         let e = build_release_core(&env, &json!({"profileId": "uprough", "code": "t", "format": "LHA"}), false).unwrap_err();
-        assert!(e.starts_with("could not reach releases.uprough.net: "), "{e}");
+        assert!(e.starts_with("could not reach 127.0.0.1:1: "), "{e}");
         assert!(stages.borrow().contains(&"Contacting the release server".to_string()));
         assert!(!stages.borrow().contains(&"Writing NFO and diz".to_string()));
         assert_eq!(*ran.borrow(), 0);

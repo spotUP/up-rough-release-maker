@@ -63,8 +63,14 @@ impl From<ApiError> for String {
 
 type ApiRes<T> = Result<T, ApiError>;
 
-fn unreachable_err(e: reqwest::Error) -> ApiError {
-    ApiError::plain(format!("could not reach releases.uprough.net: {e}"))
+/// Host (with any port) of the base URL in use, for error texts.
+fn host_of(base_url: &str) -> &str {
+    let rest = base_url.split_once("://").map_or(base_url, |(_, r)| r);
+    rest.split('/').next().unwrap_or(rest)
+}
+
+fn unreachable_err(cfg: &Config) -> impl Fn(reqwest::Error) -> ApiError + '_ {
+    move |e| ApiError::plain(format!("could not reach {}: {e}", host_of(&cfg.base_url)))
 }
 
 fn client() -> reqwest::blocking::Client {
@@ -96,11 +102,12 @@ fn error_text(body: &Value) -> Option<String> {
 }
 
 fn get_json(cfg: &Config, path: &str) -> ApiRes<Value> {
-    let resp = client().get(format!("{}{path}", cfg.base_url)).send().map_err(unreachable_err)?;
+    let resp = client().get(format!("{}{path}", cfg.base_url)).send().map_err(unreachable_err(cfg))?;
     let (status, body) = read_body(resp);
     if !(200..300).contains(&status) {
         return Err(ApiError::plain(format!(
-            "releases.uprough.net returned {status}: {}",
+            "{} returned {status}: {}",
+            host_of(&cfg.base_url),
             error_text(&body).unwrap_or_else(|| "unknown error".into())
         )));
     }
@@ -159,10 +166,10 @@ pub fn publish_release(cfg: &Config, body: &Value) -> ApiRes<Value> {
         .header("X-Release-Key", &cfg.write_key)
         .body(body.to_string())
         .send()
-        .map_err(unreachable_err)?;
+        .map_err(unreachable_err(cfg))?;
     let (status, body) = read_body(resp);
     if !(200..300).contains(&status) {
-        return Err(ApiError::plain(error_text(&body).unwrap_or_else(|| format!("releases.uprough.net returned {status}"))));
+        return Err(ApiError::plain(error_text(&body).unwrap_or_else(|| format!("{} returned {status}", host_of(&cfg.base_url)))));
     }
     Ok(body)
 }
@@ -172,11 +179,11 @@ pub fn delete_release_request(cfg: &Config, code: &str) -> ApiRes<Value> {
         .delete(format!("{}/api/releases/{}", cfg.base_url, encode_uri_component(code)))
         .header("X-Release-Key", &cfg.write_key)
         .send()
-        .map_err(unreachable_err)?;
+        .map_err(unreachable_err(cfg))?;
     let (status, body) = read_body(resp);
     if !(200..300).contains(&status) {
         return Err(ApiError {
-            message: error_text(&body).unwrap_or_else(|| format!("releases.uprough.net returned {status}")),
+            message: error_text(&body).unwrap_or_else(|| format!("{} returned {status}", host_of(&cfg.base_url))),
             status: Some(status),
             ..Default::default()
         });
@@ -200,12 +207,12 @@ pub fn publish_to_web_request(cfg: &Config, code: &str, archive: &str, image: &s
         .header("X-Release-Key", &cfg.write_key)
         .multipart(form)
         .send()
-        .map_err(unreachable_err)?;
+        .map_err(unreachable_err(cfg))?;
     let (status, body) = read_body(resp);
     if !(200..300).contains(&status) {
         let text = |k: &str| body.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         return Err(ApiError {
-            message: error_text(&body).unwrap_or_else(|| format!("releases.uprough.net returned {status}")),
+            message: error_text(&body).unwrap_or_else(|| format!("{} returned {status}", host_of(&cfg.base_url))),
             status: Some(status),
             reason: text("reason"),
             wordpress_post_url: if status == 409 { text("wordpressPostUrl") } else { None },
@@ -936,15 +943,17 @@ mod tests {
         let c = cfg(&url, "k");
         assert_eq!(fetch_seed(&c, "xinnovations").unwrap()["nextReleaseNumber"], 7);
         assert!(check_code_exists(&c, "a b").unwrap());
-        assert_eq!(fetch_manifest(&c, "uprough").unwrap_err().message, "releases.uprough.net returned 500: boom");
+        assert_eq!(fetch_manifest(&c, "uprough").unwrap_err().message, format!("{} returned 500: boom", host_of(&url)));
         assert_eq!(
             fetch_numbering_check(&c).unwrap_err().message,
-            "releases.uprough.net returned 404: unknown error"
+            format!("{} returned 404: unknown error", host_of(&url))
         );
         let log = log.lock().unwrap();
         assert!(log.iter().all(|r| r.method == "GET" && r.header("x-release-key").is_none()));
         let down = fetch_seed(&cfg("http://127.0.0.1:1", ""), "uprough").unwrap_err();
-        assert!(down.message.starts_with("could not reach releases.uprough.net: "), "{}", down.message);
+        assert!(down.message.starts_with("could not reach 127.0.0.1:1: "), "{}", down.message);
+        assert_eq!(host_of("https://other.example/api"), "other.example");
+        assert_eq!(host_of("http://h:8080"), "h:8080");
     }
 
     #[test]
