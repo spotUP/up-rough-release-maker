@@ -90,7 +90,7 @@ int main(void) {
     CHECK(rp_aminet_problems("a b.lha", r, good, msg, sizeof msg) == 1);
 
     CHECK(rp_aminet_upload(&ops, NULL, NULL, 0, "UP-HYPOC.LHA", "me@x.org", good, "DATA", 4, msg, sizeof msg) == 0);
-    CHECK(strstr(msg, "uploaded up-hypoc.lha and up-hypoc.readme"));
+    CHECK(strstr(msg, "Sent up-hypoc.lha + readme to Aminet"));
     CHECK(strstr(ctl_log, "PASS me@x.org\r\n") && strstr(ctl_log, "CWD /new/\r\n"));
     CHECK(strstr(ctl_log, "STOR up-hypoc.lha") < strstr(ctl_log, "STOR up-hypoc.readme"));
     CHECK(strstr(data_log, "DATA") == data_log && strstr(data_log, "Short:"));

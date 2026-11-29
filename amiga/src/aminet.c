@@ -255,7 +255,7 @@ int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *host, int por
         if (ftp_put(&f, rn, readme_text, strlen(readme_text), err, sizeof err) == 0) {
             ftp_cmd(&f, "QUIT%s", "");
             ops->close(ctx, f.h);
-            snprintf(msg, cap, "uploaded %s and %s to Aminet (it appears once a moderator has looked at it)", an, rn);
+            snprintf(msg, cap, "Sent %s + readme to Aminet; listed after review.", an); /* one-line status: keep it short */
             return 0;
         }
         snprintf(msg, cap, "Aminet upload of %s failed: %s", rn, err);
