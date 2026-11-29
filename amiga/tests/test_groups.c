@@ -72,6 +72,36 @@ static void test_load_uprough(void) {
     CHECK_STR(g.server_key, "s3cret");
     CHECK(g.nmembers == 1);
     CHECK_STR(g.members[0].nickname, "spot");
+    CHECK(g.door_repo_url[0] == 0 && g.aminet_host[0] == 0 && g.aminet_port == 0);
+}
+
+static void test_load_test_hosts(void) {
+    rp_group g;
+    char err[256];
+    make_group("fakes");
+    write_file("fakes/profile.json",
+               "{\"label\":\"F\",\"url\":\"https://f.net\",\"renderer\":\"xinnovations\",\"filePrefix\":\"F-\","
+               "\"doorRepoUrl\":\"http://10.0.2.2:8765/api/door-repo/submissions\","
+               "\"aminet\":{\"host\":\"10.0.2.2\",\"port\":2121}}");
+    CHECK(rp_load_group(g_dir, "fakes", &g, err, sizeof(err)) == 0);
+    CHECK_STR(g.door_repo_url, "http://10.0.2.2:8765/api/door-repo/submissions");
+    CHECK_STR(g.aminet_host, "10.0.2.2");
+    CHECK(g.aminet_port == 2121);
+    make_group("badport");
+    write_file("badport/profile.json",
+               "{\"label\":\"F\",\"url\":\"u\",\"renderer\":\"xinnovations\",\"filePrefix\":\"F-\",\"aminet\":{\"host\":\"h\",\"port\":0}}");
+    CHECK(rp_load_group(g_dir, "badport", &g, err, sizeof(err)) != 0);
+    {   /* drop both drawers again: test_list_and_templates counts the groups */
+        static const char *const ids[] = {"fakes", "badport"};
+        char path[512];
+        int i;
+        for (i = 0; i < 2; i++) {
+            snprintf(path, sizeof(path), "%s/%s/profile.json", g_dir, ids[i]);
+            remove(path);
+            snprintf(path, sizeof(path), "%s/%s", g_dir, ids[i]);
+            rmdir(path);
+        }
+    }
 }
 
 static void test_load_placeholder(void) {
@@ -136,6 +166,7 @@ static void test_list_and_templates(void) {
 int main(void) {
     setup();
     test_load_uprough();
+    test_load_test_hosts();
     test_load_placeholder();
     test_rejects();
     test_list_and_templates();

@@ -13,11 +13,13 @@ static char ctl_log[2048], data_log[2048];
 static int pasv_fail, stor_code;
 static const char *pending;       /* control bytes waiting to be read */
 static int opens, closes;
+static const char *want_host = "main.aminet.net";
+static int want_port = 21;
 
 static int f_open(void *c, const char *host, int port, char *e, size_t ec) {
     (void)c; (void)e; (void)ec;
     opens++;
-    if (opens == 1) { CHECK(!strcmp(host, "main.aminet.net") && port == 21); pending = "220-hi\r\n220 ready\r\n"; return 10; }
+    if (opens == 1) { CHECK(!strcmp(host, want_host) && port == want_port); pending = "220-hi\r\n220 ready\r\n"; return 10; }
     CHECK(!strcmp(host, "1.2.3.4") && port == 1029);
     return 11;
 }
@@ -87,7 +89,7 @@ int main(void) {
     }
     CHECK(rp_aminet_problems("a b.lha", r, good, msg, sizeof msg) == 1);
 
-    CHECK(rp_aminet_upload(&ops, NULL, "UP-HYPOC.LHA", "me@x.org", good, "DATA", 4, msg, sizeof msg) == 0);
+    CHECK(rp_aminet_upload(&ops, NULL, NULL, 0, "UP-HYPOC.LHA", "me@x.org", good, "DATA", 4, msg, sizeof msg) == 0);
     CHECK(strstr(msg, "uploaded up-hypoc.lha and up-hypoc.readme"));
     CHECK(strstr(ctl_log, "PASS me@x.org\r\n") && strstr(ctl_log, "CWD /new/\r\n"));
     CHECK(strstr(ctl_log, "STOR up-hypoc.lha") < strstr(ctl_log, "STOR up-hypoc.readme"));
@@ -95,13 +97,18 @@ int main(void) {
     CHECK(opens == 3 && closes == 3);
 
     ctl_log[0] = 0; opens = 0; pasv_fail = 1;
-    CHECK(rp_aminet_upload(&ops, NULL, "UP-HYPOC.LHA", "me@x.org", good, "D", 1, msg, sizeof msg) == -1);
+    CHECK(rp_aminet_upload(&ops, NULL, NULL, 0, "UP-HYPOC.LHA", "me@x.org", good, "D", 1, msg, sizeof msg) == -1);
     CHECK(strstr(msg, "Aminet upload of up-hypoc.lha failed: passive mode refused"));
     pasv_fail = 0; stor_code = 1; opens = 0;
-    CHECK(rp_aminet_upload(&ops, NULL, "UP-HYPOC.LHA", "me@x.org", good, "D", 1, msg, sizeof msg) == -1);
+    CHECK(rp_aminet_upload(&ops, NULL, NULL, 0, "UP-HYPOC.LHA", "me@x.org", good, "D", 1, msg, sizeof msg) == -1);
     CHECK(strstr(msg, "553 denied"));
-    CHECK(rp_aminet_upload(&ops, NULL, "UP-HYPOC.LHA", "nomail", good, "D", 1, msg, sizeof msg) == -1);
+    CHECK(rp_aminet_upload(&ops, NULL, NULL, 0, "UP-HYPOC.LHA", "nomail", good, "D", 1, msg, sizeof msg) == -1);
     CHECK(strstr(msg, "email is missing"));
+    /* group profile "aminet" override: control connection goes to the given host/port */
+    stor_code = 0; opens = 0; want_host = "10.0.2.2"; want_port = 2121;
+    CHECK(rp_aminet_upload(&ops, NULL, "10.0.2.2", 2121, "UP-HYPOC.LHA", "me@x.org", good, "D", 1, msg, sizeof msg) == 0);
+    CHECK(opens == 3);
+    want_host = "main.aminet.net"; want_port = 21;
 
     {
         rp_aminet_prefs p, q;

@@ -35,6 +35,9 @@ typedef struct {
     int backend_doorserver;
     char server_base[RP_BASE_MAX + 1];
     char server_key[RP_KEY_MAX + 1];
+    char door_repo_url[RP_BASE_MAX + 1]; /* "doorRepoUrl"; empty = RP_DOOR_REPO_SUBMISSIONS_URL */
+    char aminet_host[RP_URL_MAX + 1];    /* "aminet.host"; empty = RP_AMINET_HOST */
+    int aminet_port;                     /* "aminet.port"; 0 = 21 */
     rp_member members[RP_MEMBERS_MAX];
     size_t nmembers;
 } rp_group;

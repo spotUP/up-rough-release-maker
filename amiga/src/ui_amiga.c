@@ -2107,7 +2107,7 @@ static void shell_aminet(Object *app, Object *status, const rp_group *groups, Ob
         goto done;
     }
     fclose(f);
-    rp_aminet_upload(&rp_tcp_amiga_ops, NULL, packed, in.uploader_email, prev.readme, data, (size_t)len, msg, sizeof(msg));
+    rp_aminet_upload(&rp_tcp_amiga_ops, NULL, g->aminet_host, g->aminet_port, packed, in.uploader_email, prev.readme, data, (size_t)len, msg, sizeof(msg));
 done:
     free(data);
     rp_aminet_preview_free(&prev);

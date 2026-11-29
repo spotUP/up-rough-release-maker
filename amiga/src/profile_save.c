@@ -84,6 +84,16 @@ int rp_group_serialize(const rp_group *g, char *out, size_t cap, char *err, size
         bad |= put_field(&b, "    ", "writeKey", g->server_key, 0);
         bad |= sb_puts(&b, "\n  }");
     }
+    if (g->door_repo_url[0]) bad |= put_field(&b, "  ", "doorRepoUrl", g->door_repo_url, 0);
+    if (g->aminet_host[0]) {
+        bad |= sb_puts(&b, ",\n  \"aminet\": {");
+        bad |= put_field(&b, "    ", "host", g->aminet_host, 1);
+        if (g->aminet_port) {
+            snprintf(num, sizeof num, "%d", g->aminet_port);
+            bad |= sb_puts(&b, ",\n    \"port\": ") || sb_puts(&b, num);
+        }
+        bad |= sb_puts(&b, "\n  }");
+    }
     bad |= sb_puts(&b, ",\n  \"members\": [");
     for (i = 0; i < g->nmembers; i++) {
         bad |= sb_puts(&b, i ? ",\n    {" : "\n    {");

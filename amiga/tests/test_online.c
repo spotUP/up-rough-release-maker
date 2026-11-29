@@ -191,6 +191,13 @@ int main(void) {
     reset();
     CHECK(rp_online_door(&g, "online_t.lha", 1, fake_http, NULL, msg, sizeof msg) == 0);
     CHECK_STR(msg, "Door repository: Thanks");
+    CHECK(strstr(log_, "POST https://doors.uprough.net/api/door-repo/submissions;") != NULL);
+    /* group profile "doorRepoUrl" override */
+    strcpy(g.door_repo_url, "http://10.0.2.2:8765/api/door-repo/submissions");
+    reset();
+    CHECK(rp_online_door(&g, "online_t.lha", 1, fake_http, NULL, msg, sizeof msg) == 0);
+    CHECK(strstr(log_, "POST http://10.0.2.2:8765/api/door-repo/submissions;") != NULL);
+    g.door_repo_url[0] = 0;
 
     /* /X release list: this release (formatted number, final DIZ line), then the manifest history */
     {

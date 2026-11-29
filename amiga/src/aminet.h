@@ -47,7 +47,8 @@ char *rp_aminet_render_readme(const rp_aminet_readme_in *in);
 /* uploadToAminet: validates, then uploads archive and readme in one FTP session. data/len = the
  * built archive bytes; readme_text = the already normalized readme. Returns 0 on success, -1
  * otherwise; msg is the status line (desktop wording). Never contacts anything but via ops. */
-int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *archive_base, const char *uploader_email,
+/* host NULL/empty = RP_AMINET_HOST, port 0 = 21 (group profile "aminet" override). */
+int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *host, int port, const char *archive_base, const char *uploader_email,
                      const char *readme_text, const char *data, size_t len, char *msg, size_t cap);
 
 /* The four Aminet form values kept between runs: one per line (directory, architecture, uploader, email).

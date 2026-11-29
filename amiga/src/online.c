@@ -250,7 +250,7 @@ int rp_online_door(const rp_group *g, const char *archive_path, unsigned long se
     if (g->renderer != R_XINNOVATIONS) { snprintf(msg, cap, "The door repository takes /X Innovations builds only"); return -1; }
     data = read_all(archive_path, &len);
     if (!data) { snprintf(msg, cap, "Build the release first (%s is missing)", archive_path); return -1; }
-    rc = rp_door_submit(http, http_ctx, NULL, base_of(archive_path), data, len, seed, &r);
+    rc = rp_door_submit(http, http_ctx, g->door_repo_url[0] ? g->door_repo_url : NULL, base_of(archive_path), data, len, seed, &r);
     free(data);
     snprintf(msg, cap, "%s%s", rc == 0 ? "Door repository: " : "Door repository refused: ", r.message);
     return rc;

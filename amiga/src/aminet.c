@@ -228,7 +228,7 @@ static int ftp_put(ftp *f, const char *name, const char *data, size_t len, char 
     return 0;
 }
 
-int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *base, const char *email,
+int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *host, int port, const char *base, const char *email,
                      const char *readme_text, const char *data, size_t len, char *msg, size_t cap)
 {
     char an[64], rn[64], probs[512], err[160], oerr[96], pass[160];
@@ -243,7 +243,7 @@ int rp_aminet_upload(const rp_tcp_ops *ops, void *ctx, const char *base, const c
 
     memset(&f, 0, sizeof f);
     f.ops = ops; f.ctx = ctx;
-    if ((f.h = ops->open(ctx, RP_AMINET_HOST, 21, oerr, sizeof oerr)) < 0) { snprintf(msg, cap, "Aminet upload of %s failed: %s", an, oerr); return -1; }
+    if ((f.h = ops->open(ctx, host && *host ? host : RP_AMINET_HOST, port ? port : 21, oerr, sizeof oerr)) < 0) { snprintf(msg, cap, "Aminet upload of %s failed: %s", an, oerr); return -1; }
     err[0] = 0;
     if (ftp_reply(&f) != 220) snprintf(err, sizeof err, "no greeting");
     else if ((c = ftp_cmd(&f, "USER %s", "anonymous")) != 331 && c != 230) snprintf(err, sizeof err, "%s", f.line);

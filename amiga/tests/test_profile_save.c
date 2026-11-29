@@ -111,6 +111,17 @@ static void test_serialize_and_roundtrip(void) {
     CHECK_STR(back.label, "Up Rough");
     CHECK_STR(back.server_key, "s3\"cret");
     CHECK(back.nmembers == 2 && back.backend_doorserver && back.renderer == R_UPROUGH);
+    /* test-host overrides survive a save */
+    strcpy(g.door_repo_url, "http://10.0.2.2:8765/api/door-repo/submissions");
+    strcpy(g.aminet_host, "10.0.2.2");
+    g.aminet_port = 2121;
+    CHECK(rp_group_save(g_dir, &g, 0, NULL, NULL, 0, err, sizeof err) == 0);
+    CHECK(rp_load_group(g_dir, "uprough", &back, err, sizeof err) == 0);
+    CHECK_STR(back.door_repo_url, "http://10.0.2.2:8765/api/door-repo/submissions");
+    CHECK_STR(back.aminet_host, "10.0.2.2");
+    CHECK(back.aminet_port == 2121);
+    g.door_repo_url[0] = 0; g.aminet_host[0] = 0; g.aminet_port = 0;
+    CHECK(rp_group_save(g_dir, &g, 0, NULL, NULL, 0, err, sizeof err) == 0);
     {
         char *t = slurp("uprough/profile.json");
         CHECK(t && strcmp(t, FULL_JSON) == 0);

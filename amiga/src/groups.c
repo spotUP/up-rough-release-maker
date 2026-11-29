@@ -170,6 +170,24 @@ int rp_parse_group(const char *text, const char *file, const char *id, rp_group 
         snprintf(err, errcap, "%s: \"server\" is allowed only when backend is \"releases-doorserver\"", file);
         goto done;
     }
+    /* Optional test-host overrides; absent = the live hosts. */
+    if (get_text(root, file, "doorRepoUrl", "doorRepoUrl", 0, g->door_repo_url, sizeof(g->door_repo_url), err, errcap)) {
+        goto done;
+    }
+    v = json_get(root, "aminet");
+    if (v) {
+        const jnode *p = v->type == J_OBJ ? json_get(v, "port") : NULL;
+        if (v->type != J_OBJ) {
+            snprintf(err, errcap, "%s: \"aminet\" must be an object with string \"host\" and optional number \"port\"", file);
+            goto done;
+        }
+        if (get_text(v, file, "host", "aminet.host", 1, g->aminet_host, sizeof(g->aminet_host), err, errcap)) goto done;
+        if (p && (p->type != J_NUM || p->num < 1 || p->num > 65535 || p->num != (int)p->num)) {
+            snprintf(err, errcap, "%s: \"aminet.port\" must be a whole number from 1 to 65535", file);
+            goto done;
+        }
+        if (p) g->aminet_port = (int)p->num;
+    }
     members = json_get(root, "members");
     if (members) {
         if (members->type != J_ARR) {
