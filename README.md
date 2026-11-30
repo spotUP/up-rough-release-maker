@@ -5,7 +5,27 @@ A desktop app that packs a demoscene release: it writes the NFO and the
 or ZIP archive with the group's file name scheme, and can upload the archive
 with a matching `.readme` to Aminet.
 
-It runs on macOS, Windows and Linux.
+It runs on macOS, Windows and Linux. The Amiga version, built with MUI and the
+up-mcc classes, lives in `amiga/`.
+
+## Screenshots
+
+The release form, with the group's profile loaded:
+
+![Release form](docs/screenshots/mac-form.png)
+
+The NFO preview, rendered from the group's template:
+
+![NFO preview](docs/screenshots/mac-nfo.png)
+
+The result after a build:
+
+![Built release](docs/screenshots/mac-built.png)
+
+The Amiga version, with the release form and the NFO preview:
+
+![Amiga release form](docs/screenshots/amiga-release-form.png)
+![Amiga NFO preview](docs/screenshots/amiga-nfo-preview.png)
 
 ## Install
 
