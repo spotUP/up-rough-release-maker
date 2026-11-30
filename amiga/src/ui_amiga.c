@@ -2804,7 +2804,8 @@ static int shell_main(void) {
             g_err_obj = NULL;
         }
         if (g_net_quit) break; /* a pump took the Quit and the signal that came with it: Wait would never wake */
-        if (sigs != 0) Wait(sigs | SIGBREAKF_CTRL_C | (g_code_port != NULL ? 1UL << g_code_port->mp_SigBit : 0UL));
+        /* Wait clears the signals it returns: a CTRL-C that wakes it is gone before the SetSignal check above, so test it here */
+        if (sigs != 0 && (Wait(sigs | SIGBREAKF_CTRL_C | (g_code_port != NULL ? 1UL << g_code_port->mp_SigBit : 0UL)) & SIGBREAKF_CTRL_C) != 0) break;
     }
     shell_code_timer_close();
     MUI_DisposeObject(app);
