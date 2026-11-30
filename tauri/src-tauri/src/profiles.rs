@@ -342,7 +342,11 @@ fn user_data_dir(app: &AppHandle) -> Res<PathBuf> {
     base.map(|b| b.join("makerelease")).map_err(|e| e.to_string())
 }
 
-pub fn profiles_dir(app: &AppHandle) -> Res<PathBuf> { Ok(user_data_dir(app)?.join("profiles")) }
+pub fn profiles_dir(app: &AppHandle) -> Res<PathBuf> {
+    // One override for every reader (list, seed, draft, build); test and screenshot runs point it at a scratch dir.
+    if let Some(dir) = std::env::var_os("RELEASE_DROPPER_PROFILES_DIR") { return Ok(PathBuf::from(dir)); }
+    Ok(user_data_dir(app)?.join("profiles"))
+}
 
 /// First-launch seeding, same as index.ts: private bundle when present, else the example.
 pub fn prepare_profiles(app: &AppHandle) -> Res<()> {

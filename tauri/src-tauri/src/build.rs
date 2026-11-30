@@ -1229,9 +1229,6 @@ pub fn preview_outputs_core(env: &Env, sent: &Value) -> Result<Value, String> {
 // ---------------------------------------------------------------- Tauri commands
 
 pub(crate) fn profiles_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("RELEASE_DROPPER_PROFILES_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
     crate::profiles::profiles_dir(app)
 }
 
