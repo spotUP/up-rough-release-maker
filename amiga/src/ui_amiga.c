@@ -2251,8 +2251,9 @@ static int shell_main(void) {
                               (ULONG)UPV_Button_Role_Accent, TAG_DONE);
     preview_btn = MUI_NewObject((char *)"UP-Button.mcc", UPA_Button_Caption, (ULONG) "Preview", UPA_Button_Align, (ULONG)UPV_Button_Align_Centre, TAG_DONE);
     quit_btn = MUI_NewObject((char *)"UP-Button.mcc", UPA_Button_Role, (ULONG)UPV_Button_Role_Ghost, UPA_Button_Icon, (ULONG) "x",
-                             UPA_Button_IconOnly, (ULONG)TRUE, UPA_Button_Flat, (ULONG)TRUE, UPA_Button_FixedWidth, 24UL,
-                             UPA_Button_FixedHeight, 24UL, TAG_DONE);
+                             UPA_Button_IconOnly, (ULONG)TRUE, UPA_Button_Flat, (ULONG)TRUE,
+                             TAG_DONE); /* size from the button metrics (UP-Button squares a flat icon-only button), like the tab chips: a fixed 24 px
+                                         * square made the tabs row taller than the PAL strip, a gap under the tabs */
     back_btn = MUI_NewObject((char *)"UP-Button.mcc", UPA_Button_Caption, (ULONG) "Back", UPA_Button_Align, (ULONG)UPV_Button_Align_Centre, UPA_Button_FixedHeight, 24UL, MUIA_Disabled, (ULONG)TRUE, TAG_DONE);
     next_btn = MUI_NewObject((char *)"UP-Button.mcc", UPA_Button_Caption, (ULONG) "Next", UPA_Button_Align, (ULONG)UPV_Button_Align_Centre, UPA_Button_FixedHeight, 24UL, TAG_DONE);
     g_net_cancel_btn = MUI_NewObject((char *)"UP-Button.mcc", UPA_Button_Caption, (ULONG) "Cancel", UPA_Button_Align, (ULONG)UPV_Button_Align_Centre, UPA_Button_FixedHeight, 24UL, MUIA_ShowMe, (ULONG)FALSE, TAG_DONE);
