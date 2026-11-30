@@ -1857,12 +1857,9 @@ static void shell_preview_nfo(Object *status, const rp_group *groups, Object *gr
     shell_rendered r;
     char errmsg[256], text[SHELL_NFO_VIEW_MAX + 1], msg[160];
     size_t full;
-    ULONG gactive = 0;
-    GetAttr(UPA_Cycle_Active, group_cycle, &gactive);
     if (shell_render_nfo(status, groups, group_cycle, name_field, code_field, platform_field, desc_field, format_cycle, &r, errmsg,
                          sizeof(errmsg)) != 0) {
         SetAttrs(status, UPA_Text_Contents, (ULONG)errmsg, TAG_DONE);
-        if (groups[gactive].renderer == R_PLACEHOLDER) SetAttrs(g_template_status, UPA_Text_Contents, (ULONG)errmsg, TAG_DONE);
         return;
     }
     full = rp_release_preview_view(r.diz, r.nfo, text, sizeof text);
@@ -1870,7 +1867,6 @@ static void shell_preview_nfo(Object *status, const rp_group *groups, Object *gr
     if (full > SHELL_NFO_VIEW_MAX) snprintf(msg, sizeof(msg), "Preview cut at %d of %lu bytes - Build writes the whole NFO.", SHELL_NFO_VIEW_MAX, (unsigned long)full);
     else snprintf(msg, sizeof(msg), "Preview of file_id.diz and the NFO (%lu bytes).", (unsigned long)full);
     SetAttrs(status, UPA_Text_Contents, (ULONG)msg, TAG_DONE);
-    if (r.g->renderer == R_PLACEHOLDER) SetAttrs(g_template_status, UPA_Text_Contents, (ULONG)msg, TAG_DONE);
     free(r.nfo);
     free(r.diz);
 }
