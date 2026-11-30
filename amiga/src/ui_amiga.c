@@ -2573,7 +2573,21 @@ static int shell_main(void) {
         CloseLibrary(MUIMasterBase);
         return 20;
     }
-    shell_fit_report(win, pages);
+    {
+        /* MUI clips the default height to the whole screen and AutoAdjust then puts the borderless window at y 0, over the screen
+         * title bar, and its footer under a taskbar at the screen bottom. Keep it below the bar and leave a bar-high strip at the
+         * bottom; the pages scroll. ChangeWindowBox is the resize UP-Panel's grip already does. */
+        ULONG iw = 0;
+        struct Window *w;
+        GetAttr(MUIA_Window_Window, win, &iw);
+        w = (struct Window *)iw;
+        if (w != NULL) {
+            LONG top = w->WScreen->BarHeight + 1, h = w->WScreen->Height - 2 * top;
+            if (h < w->MinHeight) h = w->MinHeight;
+            if (w->TopEdge < top || w->TopEdge + w->Height > top + h) ChangeWindowBox(w, w->LeftEdge, top, w->Width, w->Height < h ? w->Height : h);
+        }
+    }
+    shell_fit_report(win, pages); /* ChangeWindowBox is deferred: the window line may still show the open size */
     SetAttrs(preview_list, UPA_List_Count, 0UL, TAG_DONE);
     SetAttrs(files_list, UPA_List_Count, 0UL, TAG_DONE);
     shell_seed_status(status, &g_groups[open_group], code_field, format_cycle);
