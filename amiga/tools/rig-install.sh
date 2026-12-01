@@ -4,7 +4,7 @@
 # Creates the drawers a clean rig lacks (Packer, groups, ENV and ENVARC UP-MCC) and seeds every group drawer in amiga/scratch-rig/groups.
 set -u
 A="$(cd "$(dirname "$0")/.." && pwd)"
-U="${1:-$A/build/upmcc}"; B="${2:-$A/build/m68k-am}"
+U="$(cd "${1:-$A/build/upmcc}" && pwd)"; B="$(cd "${2:-$A/build/m68k-am}" && pwd)"  # absolute: the script cd's away below
 : "${UPTERM_RIG:?set UPTERM_RIG to your rig number}"
 cd /Users/spot/Code/UP-Term/vtcon/tools/rig || exit 1
 P="python3 ami.py"
@@ -18,6 +18,9 @@ for d in DH0:Packer DH0:Packer/Fonts DH0:Packer/Fonts/TopazPro DH0:Packer/groups
 $P exec "Assign >NIL: AmiSSL: DH0:AmiSSL" >/dev/null 2>&1
 # quit every running packer and flush: MUI keeps the old .mcc in memory, so a new instance would reuse it
 for i in 1 2 3 4; do timeout 20 $P rexx "address 'RLSDROP.1'; 'QUIT'" 2>&1 | grep -q '^rc 10' && break; sleep 2; done
+# an old build has no ARexx port (rc 10): Ctrl-C each packer-cli CLI found by Status (only that command name, nothing else)
+for n in $(timeout 20 $P exec "status" 2>&1 | awk '/packer-cli/ {print $1}' | tr -d ':'); do $P exec "break $n C" >/dev/null 2>&1; done
+sleep 2
 $P exec "avail flush >NIL:" >/dev/null 2>&1
 for f in "$U"/UP-*.mcc; do $P put "$f" "MUI:Libs/mui/$(basename "$f")" >/dev/null || { echo "put fail $f"; fail=1; }; done
 $P put "$U/up-mcc.library" VTCX:ixp6/up-mcc.library >/dev/null || { echo "put fail up-mcc.library"; fail=1; }
