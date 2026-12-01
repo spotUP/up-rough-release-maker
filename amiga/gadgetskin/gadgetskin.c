@@ -1,0 +1,444 @@
+/*
+ * GadgetSkin: draws Intuition window system gadgets (sysiclass images) from
+ * bitmap art in a GSK1 file. Design: thoughts/spot/research/gadget-skin-patch.md
+ *
+ * Usage: Run >NIL: GadgetSkin [FROM <file>]   (CTRL-C to remove)
+ *
+ * Mechanism: swaps sysiclass's cl_Dispatcher.h_Entry. Our entry handles
+ * OM_NEW / OM_DISPOSE bookkeeping and IM_DRAW / IM_DRAWFRAME for objects with
+ * art; everything else goes to the original dispatcher unchanged.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <intuition/intuition.h>
+#include <intuition/intuitionbase.h>
+#include <intuition/classes.h>
+#include <intuition/imageclass.h>
+#include <intuition/screens.h>
+#include <graphics/gfxbase.h>
+#include <graphics/clip.h>
+#include <graphics/layers.h>
+#include <cybergraphx/cybergraphics.h>
+#include <utility/tagitem.h>
+
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/utility.h>
+#include <proto/cybergraphics.h>
+
+struct IntuitionBase *IntuitionBase;
+struct GfxBase *GfxBase;
+struct Library *UtilityBase;
+struct Library *CyberGfxBase;
+
+static const char version[] = "$VER: GadgetSkin 1.0 (01.12.2026)";
+
+#define DEFAULT_PATH "ENV:Sys/GadgetSkin.gsk"
+#define MAX_ART 16
+#define MAX_OBJ 256 /* shortcut: fixed side table, objects past 256 draw stock; grow to a hash if users hit it */
+
+struct Art {
+    UBYTE which, frames;
+    UWORD fw, h, ncol;
+    UBYTE *pal;    /* ncol * 3 */
+    UBYTE *pix;    /* frames * fw * h */
+};
+
+struct ObjArt {
+    Object *obj;
+    struct Art *art;
+};
+
+static struct Art arts[MAX_ART];
+static UWORD nart;
+static UBYTE *file_buf;
+static struct ObjArt objs[MAX_OBJ];
+
+static struct IClass *sysi_class;
+static HOOKFUNC orig_entry;
+static volatile LONG in_flight;
+
+/* ---------- art file ---------- */
+
+static UWORD rd16(const UBYTE *p) { return (UWORD)((p[0] << 8) | p[1]); }
+
+/* Parses GSK1 in place; art pointers point into buf. Returns FALSE on a bad file. */
+static BOOL parse_art(UBYTE *buf, LONG len)
+{
+    const UBYTE *end = buf + len;
+    UBYTE *p = buf + 6;
+    UWORD count, i;
+
+    if (len < 6 || buf[0] != 'G' || buf[1] != 'S' || buf[2] != 'K' || buf[3] != '1')
+        return FALSE;
+    count = rd16(buf + 4);
+    for (i = 0; i < count; i++) {
+        struct Art *a;
+        ULONG npix;
+        if (p + 8 > end)
+            return FALSE;
+        if (nart == MAX_ART)
+            break;
+        a = &arts[nart];
+        a->which = p[0];
+        a->frames = p[1];
+        a->fw = rd16(p + 2);
+        a->h = rd16(p + 4);
+        a->ncol = rd16(p + 6);
+        p += 8;
+        if (a->frames < 1 || a->frames > 3 || !a->fw || !a->h || !a->ncol || a->ncol > 256)
+            return FALSE;
+        npix = (ULONG)a->frames * a->fw * a->h;
+        if (p + a->ncol * 3 + npix > end)
+            return FALSE;
+        a->pal = p;
+        p += a->ncol * 3;
+        a->pix = p;
+        p += npix;
+        nart++;
+    }
+    return nart > 0;
+}
+
+static BOOL load_art(const char *path)
+{
+    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
+    LONG len;
+    BOOL ok = FALSE;
+
+    if (!fh)
+        return FALSE;
+    Seek(fh, 0, OFFSET_END);
+    len = Seek(fh, 0, OFFSET_BEGINNING);
+    if (len > 0 && (file_buf = AllocVec(len, MEMF_ANY))) {
+        if (Read(fh, file_buf, len) == len)
+            ok = parse_art(file_buf, len);
+    }
+    Close(fh);
+    return ok;
+}
+
+static struct Art *art_for(ULONG which)
+{
+    UWORD i;
+    for (i = 0; i < nart; i++)
+        if (arts[i].which == which)
+            return &arts[i];
+    return NULL;
+}
+
+/* ---------- object side table ---------- */
+
+static void obj_add(Object *o, struct Art *a)
+{
+    UWORD i;
+    Forbid();
+    for (i = 0; i < MAX_OBJ; i++)
+        if (!objs[i].obj) {
+            objs[i].art = a;
+            objs[i].obj = o;
+            break;
+        }
+    Permit();
+}
+
+static void obj_remove(Object *o)
+{
+    UWORD i;
+    Forbid();
+    for (i = 0; i < MAX_OBJ; i++)
+        if (objs[i].obj == o) {
+            objs[i].obj = NULL;
+            break;
+        }
+    Permit();
+}
+
+static struct Art *obj_art(Object *o)
+{
+    UWORD i;
+    for (i = 0; i < MAX_OBJ; i++)
+        if (objs[i].obj == o)
+            return objs[i].art;
+    return NULL;
+}
+
+/* ---------- drawing ---------- */
+
+static struct Screen *screen_of(struct RastPort *rp)
+{
+    struct Layer *l = rp->Layer;
+    struct Screen *s;
+
+    if (!l)
+        return NULL;
+    if (l->Window)
+        return ((struct Window *)l->Window)->WScreen;
+    /* shortcut: screen list walked under Forbid, not LockIBase (we hold layer locks here,
+       LockIBase would invert Intuition's lock order); upgrade if a screen-close race shows */
+    Forbid();
+    for (s = IntuitionBase->FirstScreen; s; s = s->NextScreen)
+        if (s->BarLayer == l)
+            break;
+    Permit();
+    return s;
+}
+
+static UWORD frame_for(ULONG state, UBYTE frames)
+{
+    UWORD f = 0;
+    if (state == IDS_SELECTED || state == IDS_INACTIVESELECTED)
+        f = 1;
+    else if (state == IDS_INACTIVENORMAL || state == IDS_INACTIVEDISABLED)
+        f = 2;
+    return f < frames ? f : 0;
+}
+
+/*
+ * Fills dst (w*h indices into art palette) with the frame scaled aspect-preserving,
+ * centred, border filled with the frame's top-left pixel.
+ * shortcut: nearest-neighbour; add a box filter for the truecolour path if downscaled art looks rough
+ */
+static void scale_frame(const struct Art *a, UWORD frame, UBYTE *dst, WORD w, WORD h)
+{
+    const UBYTE *src = a->pix + (ULONG)frame * a->fw * a->h;
+    LONG sw, sh, ox, oy, x, y;
+    UBYTE bg = src[0];
+
+    /* fit: scale = min(w/fw, h/h_art), done in integers */
+    if ((LONG)w * a->h < (LONG)h * a->fw) {
+        sw = w;
+        sh = ((LONG)a->h * w) / a->fw;
+    } else {
+        sh = h;
+        sw = ((LONG)a->fw * h) / a->h;
+    }
+    if (sw < 1) sw = 1;
+    if (sh < 1) sh = 1;
+    ox = (w - sw) / 2;
+    oy = (h - sh) / 2;
+
+    for (y = 0; y < h; y++) {
+        UBYTE *row = dst + y * w;
+        LONG sy = y - oy;
+        if (sy < 0 || sy >= sh) {
+            for (x = 0; x < w; x++)
+                row[x] = bg;
+            continue;
+        }
+        {
+            const UBYTE *srow = src + ((sy * a->h) / sh) * a->fw;
+            for (x = 0; x < w; x++) {
+                LONG sx = x - ox;
+                row[x] = (sx < 0 || sx >= sw) ? bg : srow[(sx * a->fw) / sw];
+            }
+        }
+    }
+}
+
+static ULONG c32(UBYTE c) { return (ULONG)c * 0x01010101UL; }
+
+/* Returns TRUE when drawn; FALSE means the caller falls back to the original. */
+static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
+{
+    struct Image *im = (struct Image *)o;
+    struct RastPort *rp = m->imp_RPort;
+    WORD x = m->imp_Offset.X + im->LeftEdge;
+    WORD y = m->imp_Offset.Y + im->TopEdge;
+    WORD w = im->Width, h = im->Height;
+    struct Screen *scr;
+    UBYTE *idx, *out;
+    ULONG n, i;
+    BOOL ok = FALSE;
+
+    if (m->MethodID == IM_DRAWFRAME && m->imp_Dimensions.Width > 0 && m->imp_Dimensions.Height > 0) {
+        w = m->imp_Dimensions.Width;
+        h = m->imp_Dimensions.Height;
+    }
+    if (!rp || w <= 0 || h <= 0 || !(scr = screen_of(rp)))
+        return FALSE;
+
+    n = (ULONG)w * h;
+    if (!(idx = AllocVec(n * 4, MEMF_ANY))) /* indices + up to 3 bytes per pixel output */
+        return FALSE;
+    out = idx + n;
+    scale_frame(a, frame_for(m->imp_State, a->frames), idx, w, h);
+
+    if (CyberGfxBase && rp->BitMap && GetCyberMapAttr(rp->BitMap, CYBRMATTR_ISCYBERGFX) &&
+        GetCyberMapAttr(rp->BitMap, CYBRMATTR_DEPTH) > 8) {
+        for (i = 0; i < n; i++) {
+            const UBYTE *c = a->pal + idx[i] * 3;
+            out[i * 3] = c[0];
+            out[i * 3 + 1] = c[1];
+            out[i * 3 + 2] = c[2];
+        }
+        WritePixelArray(out, 0, 0, w * 3, rp, x, y, w, h, RECTFMT_RGB);
+        ok = TRUE;
+    } else {
+        struct ColorMap *cm = scr->ViewPort.ColorMap;
+        UBYTE pens[256];
+        if (cm) {
+            for (i = 0; i < a->ncol; i++) {
+                const UBYTE *c = a->pal + i * 3;
+                pens[i] = (UBYTE)FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
+            }
+            for (i = 0; i < n; i++)
+                out[i] = pens[idx[i]];
+            WriteChunkyPixels(rp, x, y, x + w - 1, y + h - 1, out, w);
+            ok = TRUE;
+        }
+    }
+    FreeVec(idx);
+    return ok;
+}
+
+/* ---------- dispatcher ---------- */
+
+/* Calls the saved sysiclass entry with Intuition's register convention (A0 hook, A2 object, A1 msg). */
+static ULONG call_orig(struct IClass *cl, Object *o, Msg msg)
+{
+    register ULONG d0 __asm("d0");
+    register struct IClass *a0 __asm("a0") = cl;
+    register Msg a1 __asm("a1") = msg;
+    register Object *a2 __asm("a2") = o;
+
+    __asm volatile("pea 1f\n\tmove.l %5,-(%%sp)\n\trts\n1:"
+                   : "=r"(d0), "+r"(a0), "+r"(a1)
+                   : "r"(a2), "0"(0), "m"(orig_entry)
+                   : "d1", "cc", "memory");
+    return d0;
+}
+
+static ULONG skin_dispatch(struct IClass *cl __asm("a0"), Object *o __asm("a2"), Msg msg __asm("a1"))
+{
+    ULONG rc;
+    struct Art *a;
+
+    __asm volatile("addq.l #1,%0" : "+m"(in_flight) : : "cc");
+    switch (msg->MethodID) {
+    case OM_NEW:
+        rc = call_orig(cl, o, msg);
+        if (rc) {
+            a = art_for(GetTagData(SYSIA_Which, ~0UL, ((struct opSet *)msg)->ops_AttrList));
+            if (a)
+                obj_add((Object *)rc, a);
+        }
+        break;
+    case OM_DISPOSE:
+        obj_remove(o);
+        rc = call_orig(cl, o, msg);
+        break;
+    case IM_DRAW:
+    case IM_DRAWFRAME:
+        a = obj_art(o);
+        if (a && draw_art(o, (struct impDraw *)msg, a))
+            rc = 0;
+        else
+            rc = call_orig(cl, o, msg);
+        break;
+    default:
+        rc = call_orig(cl, o, msg);
+        break;
+    }
+    __asm volatile("subq.l #1,%0" : "+m"(in_flight) : : "cc");
+    return rc;
+}
+
+/* ---------- install / remove ---------- */
+
+static struct IClass *find_sysiclass(void)
+{
+    struct Screen *s = LockPubScreen(NULL);
+    struct DrawInfo *dri;
+    struct IClass *cl = NULL;
+    Object *o;
+
+    if (!s)
+        return NULL;
+    if ((dri = GetScreenDrawInfo(s))) {
+        o = NewObject(NULL, (UBYTE *)"sysiclass", SYSIA_DrawInfo, (ULONG)dri, SYSIA_Which, CLOSEIMAGE, TAG_END);
+        if (o) {
+            cl = OCLASS(o);
+            DisposeObject(o);
+        }
+        FreeScreenDrawInfo(s, dri);
+    }
+    UnlockPubScreen(NULL, s);
+    return cl;
+}
+
+static BOOL try_remove(void)
+{
+    BOOL ok = FALSE;
+    Forbid();
+    if (sysi_class->cl_Dispatcher.h_Entry == (HOOKFUNC)(APTR)skin_dispatch) {
+        sysi_class->cl_Dispatcher.h_Entry = orig_entry;
+        ok = TRUE;
+    }
+    Permit();
+    if (ok)
+        while (in_flight) /* a task may still be inside skin_dispatch */
+            Delay(5);
+    return ok;
+}
+
+int main(void)
+{
+    LONG args[1] = { 0 };
+    struct RDArgs *rda;
+    const char *path = DEFAULT_PATH;
+    int rc = RETURN_FAIL;
+
+    IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 39);
+    GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 40); /* WriteChunkyPixels */
+    UtilityBase = OpenLibrary("utility.library", 39);
+    CyberGfxBase = OpenLibrary("cybergraphics.library", 40); /* optional: truecolour RTG */
+    if (!IntuitionBase || !GfxBase || !UtilityBase) {
+        PutStr("GadgetSkin: needs OS 3.1 (graphics.library 40)\n");
+        goto out;
+    }
+    if (!(rda = ReadArgs("FROM", args, NULL))) {
+        PrintFault(IoErr(), "GadgetSkin");
+        goto out;
+    }
+    if (args[0])
+        path = (const char *)args[0];
+    if (!load_art(path)) {
+        Printf((STRPTR)"GadgetSkin: cannot load %s (missing or not GSK1)\n", (ULONG)path);
+        FreeArgs(rda);
+        goto out;
+    }
+    FreeArgs(rda);
+    if (!(sysi_class = find_sysiclass())) {
+        PutStr("GadgetSkin: sysiclass not found\n");
+        goto out;
+    }
+
+    Forbid();
+    orig_entry = sysi_class->cl_Dispatcher.h_Entry;
+    sysi_class->cl_Dispatcher.h_Entry = (HOOKFUNC)(APTR)skin_dispatch;
+    Permit();
+    Printf((STRPTR)"GadgetSkin: %ld gadget images from %s; CTRL-C removes\n", (LONG)nart, (ULONG)path);
+
+    for (;;) {
+        Wait(SIGBREAKF_CTRL_C);
+        if (try_remove())
+            break;
+        PutStr("GadgetSkin: another patch sits on top of sysiclass; remove it first\n");
+    }
+    PutStr("GadgetSkin: removed\n");
+    rc = RETURN_OK;
+
+out:
+    if (file_buf)
+        FreeVec(file_buf);
+    if (CyberGfxBase) CloseLibrary(CyberGfxBase);
+    if (UtilityBase) CloseLibrary(UtilityBase);
+    if (GfxBase) CloseLibrary((struct Library *)GfxBase);
+    if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
+    (void)version;
+    return rc;
+}
