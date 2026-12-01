@@ -19,7 +19,7 @@ $P exec "Assign >NIL: AmiSSL: DH0:AmiSSL" >/dev/null 2>&1
 # quit every running packer and flush: MUI keeps the old .mcc in memory, so a new instance would reuse it
 for i in 1 2 3 4; do timeout 20 $P rexx "address 'RLSDROP.1'; 'QUIT'" 2>&1 | grep -q '^rc 10' && break; sleep 2; done
 # an old build has no ARexx port (rc 10): Ctrl-C each packer-cli CLI found by Status (only that command name, nothing else)
-for n in $(timeout 20 $P exec "status" 2>&1 | awk '/packer-cli/ {print $1}' | tr -d ':'); do $P exec "break $n C" >/dev/null 2>&1; done
+for n in $(timeout 20 $P exec "status" 2>&1 | awk '/packer-cli/ {print $2}' | tr -d ':'); do $P exec "break $n C" >/dev/null 2>&1; done
 sleep 2
 $P exec "avail flush >NIL:" >/dev/null 2>&1
 for f in "$U"/UP-*.mcc; do $P put "$f" "MUI:Libs/mui/$(basename "$f")" >/dev/null || { echo "put fail $f"; fail=1; }; done
