@@ -48,13 +48,28 @@ def palette_prefs(col, pen):
     return out[:4] + struct.pack(">L", len(out) - 8) + out[8:]
 
 
-def remap_prefs(data, variant, install):
-    """(new prefs bytes, relative image paths still referenced, font specs). Only absolute SYS:Prefs/Skins/<v>/ paths change."""
+def short_name(f, variant, renames):
+    """f, or a name of at most 30 characters (the FFS limit; MorphOS SFS takes 107, so FlatPapillon_BLK_SliderBackground.png
+    fails to copy to an FFS MUI:): drop the <variant>_ prefix, else cut the stem. Records "<variant>/<old>" -> "<variant>/<new>"."""
+    if len(f) <= 30:
+        return f
+    stem, ext = os.path.splitext(f)
+    n = f[len(variant) + 1:] if f.startswith(variant + "_") and len(f) - len(variant) - 1 <= 30 else stem[:30 - len(ext)] + ext
+    assert "%s/%s" % (variant, n) not in renames.values(), "short name clash: " + n
+    renames["%s/%s" % (variant, f)] = "%s/%s" % (variant, n)
+    return n
+
+
+def remap_prefs(data, variant, install, renames={}):
+    """(new prefs bytes, relative image paths still referenced, font specs). Only absolute SYS:Prefs/Skins/<v>/ paths
+    and image names short_name shortened change."""
     ids = theme2prefs.parse(data)
     refs, fonts = set(), set()
     for k, v in ids.items():
         s = v.rstrip(b"\0").decode("latin-1")
         n = re.sub(r"SYS:Prefs/Skins/([^/]+)/", lambda m: "%s/%s/" % (install.rstrip("/"), m.group(1)), s)
+        for a, b in renames.items():
+            n = n.replace(a, b)
         ids[k] = n.encode("latin-1") + b"\0" if n != s else v
         for m in re.finditer(r"(?:^\d:|^:[0-9a-fA-F]{5}:)([^\x00\xa7]+\.(?:png|mim))", n):
             refs.add(m.group(1))
@@ -75,9 +90,13 @@ def find_ttf(ttfdir, family):
 
 
 def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
-    sysdir = os.path.join(skin, "SYS") if os.path.isdir(os.path.join(skin, "SYS")) else skin
+    # the archive's outer dir holds the real skin dir (FlatPapillon-Skin-1.4/FlatPapillon-Skin-1.4/SYS/Prefs/Skins): take the shallowest match
+    hits = sorted((d for d, _, _ in os.walk(skin) if os.path.isdir(os.path.join(d, "Prefs", "Skins"))), key=lambda d: d.count(os.sep))
+    if not hits:
+        sys.exit("morphos2prefs: no Prefs/Skins under %s (give the MorphOS skin dir that holds SYS/Prefs/Skins)" % skin)
+    sysdir = hits[0]
     skins = os.path.join(sysdir, "Prefs", "Skins")
-    report, fonts, refs = [], set(), {}
+    report, fonts, refs, renames = [], set(), {}, {}
     variants = sorted(v for v in os.listdir(skins) if os.path.isfile(os.path.join(skins, v, "SkinConfig")))
     assert variants, "no skin variant (a Prefs/Skins/<name>/SkinConfig) under " + skins
     for v in variants:   # both variants' assets land in one tree: a prefs may name the other variant's art (FlatPapillon_BLK/group_Shadow.png)
@@ -86,10 +105,10 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
         for src in (os.path.join(sysdir, "Prefs", "MUIGfx", v), os.path.join(sysdir, "Prefs", "MUIGfx", "frames", v), os.path.join(skins, v)):
             for f in sorted(os.listdir(src)) if os.path.isdir(src) else []:
                 if f.lower().endswith((".mim", ".png")) and os.path.isfile(os.path.join(src, f)) and (src != os.path.join(skins, v) or f.startswith(v)):
-                    shutil.copyfile(os.path.join(src, f), os.path.join(dst, f))   # skin dir: only the MUI backgrounds (<V>_*.png), not window art
+                    shutil.copyfile(os.path.join(src, f), os.path.join(dst, short_name(f, v, renames)))   # skin dir: only the MUI backgrounds (<V>_*.png), not window art
     for v in variants:
         os.makedirs(os.path.join(out, v), exist_ok=True)
-        prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install)
+        prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install, renames)
         fonts |= f
         open(os.path.join(out, v, "mui.prefs"), "wb").write(prefs)
         open(os.path.join(out, v, "palette.prefs"), "wb").write(palette_prefs(*skin_config(os.path.join(skins, v, "SkinConfig"))))
