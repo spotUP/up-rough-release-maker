@@ -6,6 +6,7 @@ set -u
 A="$(cd "$(dirname "$0")/.." && pwd)"
 U="$(cd "${1:-$A/build/upmcc}" && pwd)"; B="$(cd "${2:-$A/build/m68k-am}" && pwd)"  # absolute: the script cd's away below
 : "${UPTERM_RIG:?set UPTERM_RIG to your rig number}"
+[ -f "$U/dist/UP-MCC/Fonts/Inter-Regular.ttf" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first (themes + font come from it)" >&2; exit 2; }
 cd /Users/spot/Code/UP-Term/vtcon/tools/rig || exit 1
 P="python3 ami.py"
 # a down rig makes every put fail quietly: stop before installing anything
