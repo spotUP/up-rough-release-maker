@@ -64,7 +64,7 @@ def theme_records(t):
     rec += rec_str(OUTLINE, "r" + px("surface_raised"))   # buttons: outline = button surface, only the flat rounded fill shows
     rec += rec_str(HOVER, "2:r" + px("surface_hover"))
     for cid, sz in FONTS.items():
-        rec += rec_str(cid, "Inter.font/%d" % sz)
+        rec += rec_str(cid, "Inter/%d" % sz)   # MUI spec "<family>/<size>": muimaster appends ".font" itself (font.c zune_font_get)
     for cid, k in SPACING.items():
         rec += struct.pack(">LLL", cid, 4, int(t[k]))
     return rec
@@ -108,7 +108,7 @@ def check(data):
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
     assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
     assert ids[OUTLINE] == ids[0x39].replace(b"2:", b"") and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
-    assert ids[0x1e] == b"Inter.font/13\0" and struct.unpack(">L", ids[0x07])[0] > 0
+    assert ids[0x1e] == b"Inter/13\0" and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
     return ids
 
 
