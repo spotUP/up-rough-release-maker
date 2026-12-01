@@ -1241,10 +1241,12 @@ static int shell_code_pump(unsigned long done, unsigned long total) {
     ULONG sigs = 0, id = DoMethod(g_net_app, MUIM_Application_NewInput, (ULONG)&sigs);
     char now[40];
     (void)done, (void)total;
-    if ((SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0) id = (ULONG)MUIV_Application_ReturnID_Quit;
-    if (id != 0 && g_code_deferred == 0) g_code_deferred = id;
+    /* Quit goes to g_net_quit, never the one-slot deferral: a Quit after another id (ID_FOCUS when the window goes
+     * inactive, say) was dropped there, so ARexx QUIT and the x gadget answered but never quit */
+    if (id == (ULONG)MUIV_Application_ReturnID_Quit || (SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0) g_net_quit = 1;
+    else if (id != 0 && g_code_deferred == 0) g_code_deferred = id;
     rp_upper(shell_field_text(g_code_field), now, sizeof(now));
-    if (id != 0 || strcmp(now, g_code_asked) != 0) g_code_cancel = 1;
+    if (id != 0 || g_net_quit || strcmp(now, g_code_asked) != 0) g_code_cancel = 1;
     return g_code_cancel;
 }
 

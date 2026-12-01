@@ -125,7 +125,7 @@ static int ed_choice(const char *text, const char *gadgets) {
 static void ed_clean(void) {
     ULONG sigs = 0, id, other = 0;
     while ((id = DoMethod(g_app, MUIM_Application_NewInput, (ULONG)&sigs)) != 0) {
-        if (id != EID_DIRTY && id != EID_SELECT) other = id;
+        if (id != EID_DIRTY && id != EID_SELECT && other != (ULONG)MUIV_Application_ReturnID_Quit) other = id; /* a later id never hides a Quit */
     }
     if (other != 0) DoMethod(g_app, MUIM_Application_ReturnID, other);
     g_dirty = 0;
