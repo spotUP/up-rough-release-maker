@@ -8,11 +8,11 @@ SKIN_DIR holds SYS/ (or is SYS). Output, per skin variant V (a SYS/Prefs/Skins/V
 shared: OUT/MUI/Images/<V>/ (.mim brushes, frame and background PNGs; copy to MUI:Images), OUT/Fonts/ (bitmap fonts, needs
 Pillow), OUT/Icons/*.info (GlowIcons from the SVG/PNG icons; SVG needs rsvg-convert, PNG needs magick), OUT/Backdrop/ (wallpaper).
 Skipped: pointers, Ambient.prefs, Advanced.conf, sounds, window/menu art. OUT/REPORT.txt lists what was skipped or missing.
-shortcut: palette colours are 16-bit replicated and the 8-colour pen slots follow first use (4-colour pens above slot 3 become
-pen 1); the wallpaper JPEG is copied as is (needs jpeg.datatype), no WBPattern prefs. Upgrade after a rig check."""
+  OUT/V/GadgetSkin.gsk   GSK1 window gadget art (gadgetskin_pack.pack_skin), install as ENVARC:Sys/GadgetSkin.gsk
+shortcut: the 8-colour pen slots follow first use (4-colour pens above slot 3 become pen 1); the wallpaper JPEG is copied as is (needs jpeg.datatype), no WBPattern prefs. Upgrade after a rig check."""
 import argparse, importlib.util, os, re, shutil, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mkicon, theme2prefs
+import mkicon, theme2prefs, gadgetskin_pack
 
 PENS = ["DETAIL", "BLOCK", "TEXT", "SHINE", "SHADOW", "FILL", "FILLTEXT", "BACKGROUND", "HIGHLIGHTTEXT", "BARDETAIL", "BARBLOCK", "BARTRIM"]
 FONT = re.compile(r"^([A-Za-z][^/:\x00]*)/(\d+)(/c[0-9a-fA-F]{6})?$")   # "Nunito Sans Light/22/c0094d6"; "/+10" relative sizes do not match
@@ -93,6 +93,8 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
         fonts |= f
         open(os.path.join(out, v, "mui.prefs"), "wb").write(prefs)
         open(os.path.join(out, v, "palette.prefs"), "wb").write(palette_prefs(*skin_config(os.path.join(skins, v, "SkinConfig"))))
+        n = gadgetskin_pack.pack_skin(os.path.join(skins, v), os.path.join(out, v, "GadgetSkin.gsk"))
+        report.append("%s/GadgetSkin.gsk: %d gadget images; install as ENVARC:Sys/GadgetSkin.gsk" % (v, n))
         for r in sorted(refs[v]):
             if not os.path.isfile(os.path.join(out, "MUI", "Images", r[len(install.rstrip("/")) + 1:] if r.startswith(install) else r)):
                 report.append("missing image (not in the skin, MUI falls back): %s in %s/mui.prefs" % (r, v))

@@ -21,6 +21,12 @@ for v in r["variants"]:
         assert os.path.isfile(os.path.join(OUT, "MUI", "Images", v, f.replace("FlatPapillon", v, 1))), f
     pal = open(os.path.join(OUT, v, "palette.prefs"), "rb").read()
     assert pal[:4] == b"FORM" and struct.unpack(">L", pal[4:8])[0] == len(pal) - 8 and b"PALT" in pal
+    i = pal.index(b"PALT")
+    assert struct.unpack(">L", pal[i + 4:i + 8])[0] == 400 == 16 + 64 + 64 + 32 * 8   # sizeof(struct PalettePrefs), NDK prefs/palette.h
+    assert struct.unpack_from(">hHHH", pal, i + 8 + 144 + 8)[0] == 1                    # pap_Colors[1].ColorIndex
+    gsk = open(os.path.join(OUT, v, "GadgetSkin.gsk"), "rb").read()
+    assert gsk[:4] == b"GSK1" and struct.unpack(">H", gsk[4:6])[0] > 0
+    assert "%s/GadgetSkin.gsk" % v in "\n".join(r["report"])
 assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "Drawer.mim"))
 assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "InputTXT.png"))
 ic = [f for f in os.listdir(os.path.join(OUT, "Icons"))]
