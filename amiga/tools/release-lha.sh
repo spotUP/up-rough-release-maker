@@ -64,8 +64,9 @@ done
 mkdir -p "$D/Fonts"
 cp -R "$A/fonts/TopazPro.font" "$A/fonts/TopazPro" "$D/Fonts/"
 cp "$A/fonts/LICENSE" "$D/Fonts/LICENSE"
-# Inter bitmap font for the OpenMUI themes: the user copies Inter.font and Inter/ to FONTS:
-cp -R "$A/fonts/Inter.font" "$A/fonts/Inter" "$D/Fonts/"
+# Inter bitmap font for the OpenMUI themes: Install-UP-MCC reads UP-MCC/Fonts/Inter.font and Inter/ and copies them to FONTS:
+mkdir -p "$D/UP-MCC/Fonts"
+cp -R "$A/fonts/Inter.font" "$A/fonts/Inter" "$D/UP-MCC/Fonts/"
 cp "$A/fonts/LICENSE.Inter" "$D/Fonts/LICENSE.Inter"
 if [ "$PRIVATE" = 1 ]; then
   node "$ROOT/tauri/scripts/check-private-profiles.mjs"
@@ -98,7 +99,7 @@ Up Rough Release Dropper - Amiga
       OpenMUI is a third-party project (APL 1.1, TextEditor and
       BetterString LGPL; licences in OpenMUI/LICENSE and OpenMUI/Docs).
    b) Then run UP-MCC/Install-UP-MCC with Installer: it copies the UP-
-      classes to MUI:Libs/mui, up-mcc.library, the Inter font and the
+      classes to MUI:Libs/mui, up-mcc.library, the Inter fonts (TrueType and bitmap) and the
       themes. It also makes the Dark look the default for every
       OpenMUI program: ENVARC:OpenMUI/global.prefs is backed up once as
       global.prefs.before-up, then replaced by
