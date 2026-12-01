@@ -2463,8 +2463,10 @@ static int shell_main(void) {
         CloseLibrary(MUIMasterBase);
         return 20;
     }
+    /* UseRexx: an older OpenMUI/Zune makes no ARexx port without it, so ARexx QUIT found no RLSDROP.1. */
     app = MUI_NewObject((char *)MUIC_Application, MUIA_Application_Title, (ULONG) "Release Dropper",
-                        MUIA_Application_Base, (ULONG) "RLSDROP", MUIA_Application_Window, (ULONG)win, TAG_DONE);
+                        MUIA_Application_Base, (ULONG) "RLSDROP", MUIA_Application_UseRexx, (ULONG)TRUE,
+                        MUIA_Application_Window, (ULONG)win, TAG_DONE);
     if (app == NULL) {
         shell_requester("The application could not be created.\nMUI did not start the application, or memory ran out. Check the MUI install, then start again.");
         MUI_DisposeObject(win);
