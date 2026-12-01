@@ -64,6 +64,9 @@ done
 mkdir -p "$D/Fonts"
 cp -R "$A/fonts/TopazPro.font" "$A/fonts/TopazPro" "$D/Fonts/"
 cp "$A/fonts/LICENSE" "$D/Fonts/LICENSE"
+# Inter bitmap font for the OpenMUI themes: the user copies Inter.font and Inter/ to FONTS:
+cp -R "$A/fonts/Inter.font" "$A/fonts/Inter" "$D/Fonts/"
+cp "$A/fonts/LICENSE.Inter" "$D/Fonts/LICENSE.Inter"
 if [ "$PRIVATE" = 1 ]; then
   node "$ROOT/tauri/scripts/check-private-profiles.mjs"
   for g in "$ROOT"/app/private-profiles/*/; do

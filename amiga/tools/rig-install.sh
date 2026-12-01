@@ -35,6 +35,10 @@ for t in Dark Light; do
 done
 rm -rf "$TH"
 $P put "$U/dist/UP-MCC/Fonts/Inter-Regular.ttf" FONTS:Inter-Regular.ttf >/dev/null
+# Inter bitmap font (amiga/fonts, from amiga/tools/ttf2amigafont.py) for OpenMUI themes: FONTS:Inter.font + FONTS:Inter/<size>
+$P exec "makedir FONTS:Inter" >/dev/null 2>&1
+$P put "$A/fonts/Inter.font" FONTS:Inter.font >/dev/null || { echo "put fail Inter.font"; fail=1; }
+for z in 11 13 15 17; do $P put "$A/fonts/Inter/$z" FONTS:Inter/$z >/dev/null || { echo "put fail Inter/$z"; fail=1; }; done
 # every group in scratch-rig; a group without file_id.diz gets a one-line one so Preview can read it
 for g in $G; do
   for f in "$A"/scratch-rig/groups/$g/*; do $P put "$f" "DH0:Packer/groups/$g/$(basename "$f")" >/dev/null; done
