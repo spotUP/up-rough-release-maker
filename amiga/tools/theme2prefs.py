@@ -2,6 +2,8 @@
 """UP-MCC theme file -> OpenMUI global.prefs (IFF FORM PREF: PRHD, MUIC), so the
 stock MUI classes of every application take the UP-MCC colours with no source
 change. usage: theme2prefs.py Dark.theme > Dark.prefs
+       theme2prefs.py --theme "Up Rough Dark" Dark.theme out.prefs   (OpenMUI theme file: colours + pens, frames, fonts, spacing)
+       theme2prefs.py --check out.prefs                              (parse back, assert the theme ids are present)
 shortcut: colours only (backgrounds, string gadget, focus ring); frame, shine/shadow
 and text pens stay the screen's, upgrade with a muimaster patch when frames must match."""
 import struct, sys
@@ -21,22 +23,99 @@ def chunk(cid, body):
     return cid + struct.pack(">L", len(body)) + body + b"\0" * (len(body) & 1)
 
 
-def prefs(theme_text):
+# Theme-file ids. 0x514 (MUICFG_Frame_OutlineColor, PR creep-ltx/openmui#3) and 0x517 (MUICFG_Background_Hover) are pending upstream PRs, not in OpenMUI yet.
+OUTLINE, HOVER = 0x514, 0x517
+# MPEN_* order 0x50c-0x513: shine, halfshine, background, halfshadow, shadow, text, fill, mark
+MPEN = ["surface_hover", "surface_raised", "background", "divider", "frame", "text", "accent", "accent_text"]
+# MUICFG_Frame_* -> radius token (button/image button/prop/slider/knob small, text/string/lists/popup medium, group/virtual/gauge large)
+FRAMES = {0x2b: "radius", 0x2c: "radius", 0x2d: "radius_small", 0x2e: "radius_small", 0x2f: "radius_small", 0x30: "radius_small",
+          0x31: "radius_small", 0x32: "radius_small", 0x33: "radius_large", 0x34: "radius", 0x35: "radius_large", 0x36: "radius_small", 0x90: "radius_small"}
+# shortcut: the theme files carry no font tokens; sizes follow up_font_px tiers (13 normal at 600 rows), so Inter.font needs 11 13 15 17. Upgrade when themes get font tokens.
+FONTS = {0x1e: 13, 0x1f: 13, 0x20: 11, 0x22: 15, 0x23: 17, 0x80: 13, 0x88: 11}   # normal list tiny title big button knob
+SPACING = {0x07: "spacing", 0x08: "tile_pad", 0x01: "spacing", 0x02: "spacing", 0x03: "tile_pad", 0x04: "tile_pad"}  # group h/v, window l/r/t/b
+
+
+def read_theme(theme_text):
     t = {}
     for line in theme_text.splitlines():
         if line.startswith("gui.") and "=" in line:
             k, v = line[4:].split("=", 1)
             t[k.strip()] = v.strip()
+    return t
+
+
+def rec_str(cid, s):
+    s = s.encode() + b"\0"
+    return struct.pack(">LL", cid, len(s)) + s
+
+
+def frame_spec(r, sp):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
+    f = lambda n: "0123456789abcdef"[min(int(n), 15)]
+    return "b0" + f(sp // 2) * 2 + f(sp // 4) * 2 + f(r) + "1"
+
+
+def theme_records(t):
+    px = lambda k: "%06X" % int(t[k], 16)
+    rec = b""
+    for i, k in enumerate(MPEN):
+        rec += rec_str(0x50c + i, "r" + px(k))
+    for cid, k in FRAMES.items():
+        rec += rec_str(cid, frame_spec(int(t[k]), int(t["spacing"])))
+    rec += rec_str(OUTLINE, "r" + px("surface_raised"))   # buttons: outline = button surface, only the flat rounded fill shows
+    rec += rec_str(HOVER, "2:r" + px("surface_hover"))
+    for cid, sz in FONTS.items():
+        rec += rec_str(cid, "Inter.font/%d" % sz)
+    for cid, k in SPACING.items():
+        rec += struct.pack(">LLL", cid, 4, int(t[k]))
+    return rec
+
+
+def prefs(theme_text, extra=False):
+    t = read_theme(theme_text)
     rec = b""
     for table, lead in ((IMG, "2:r"), (PEN, "r")):
         for cid, key in sorted(table.items()):
-            s = (lead + "%06X" % int(t[key], 16)).encode() + b"\0"   # KeyError: the theme lacks a colour we need
-            rec += struct.pack(">LL", cid, len(s)) + s
+            rec += rec_str(cid, lead + "%06X" % int(t[key], 16))   # KeyError: the theme lacks a colour we need
+    if extra:
+        rec += theme_records(t)
     out = b"FORM" + struct.pack(">L", 0) + b"PREF" + chunk(b"PRHD", bytes(6)) + chunk(b"MUIC", rec)
     return out[:4] + struct.pack(">L", len(out) - 8) + out[8:]
 
 
-if __name__ == "__main__":
+def parse(data):
+    """IFF back to {id: bytes}; asserts the FORM PREF / PRHD / MUIC layout."""
+    assert data[:4] == b"FORM" and data[8:12] == b"PREF" and struct.unpack(">L", data[4:8])[0] == len(data) - 8
+    pos, ids = 12, {}
+    while pos < len(data):
+        cid, n = data[pos:pos + 4], struct.unpack(">L", data[pos + 4:pos + 8])[0]
+        body, pos = data[pos + 8:pos + 8 + n], pos + 8 + n + (n & 1)
+        if cid == b"MUIC":
+            i = 0
+            while i < len(body):
+                k, m = struct.unpack(">LL", body[i:i + 8])
+                ids[k] = body[i + 8:i + 8 + m]
+                i += 8 + m
+    return ids
+
+
+def check(data):
+    ids = parse(data)
+    want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
+    assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
+    assert ids[OUTLINE] == ids[0x39].replace(b"2:", b"") and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
+    assert ids[0x1e] == b"Inter.font/13\0" and struct.unpack(">L", ids[0x07])[0] > 0
+    return ids
+
+
+if __name__ == "__main__" and sys.argv[1] == "--theme":   # --theme NAME theme-file out
+    data = prefs(open(sys.argv[3]).read(), extra=True)
+    check(data)
+    open(sys.argv[4], "wb").write(data)
+    print("theme2prefs: %s -> %s, Inter.font sizes %s" % (sys.argv[2], sys.argv[4], sorted(set(FONTS.values()))), file=sys.stderr)
+elif __name__ == "__main__" and sys.argv[1] == "--check":
+    check(open(sys.argv[2], "rb").read())
+    print("theme2prefs: %s ok" % sys.argv[2], file=sys.stderr)
+elif __name__ == "__main__":
     data = prefs(open(sys.argv[1]).read())
     assert data[8:12] == b"PREF" and len(data) % 2 == 0 and data.count(b"2:r") == len(IMG)
     sys.stdout.buffer.write(data)

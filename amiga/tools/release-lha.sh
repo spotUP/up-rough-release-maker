@@ -46,6 +46,9 @@ cp -R "$U/dist/UP-MCC" "$D/UP-MCC"
 # OpenMUI global.prefs per theme (colours only), installed by Install-UP-MCC; never palette.prefs
 mkdir -p "$D/UP-MCC/Themes/OpenMUI"
 for t in Dark Light; do python3 "$A/tools/theme2prefs.py" "$D/UP-MCC/Themes/$t.theme" > "$D/UP-MCC/Themes/OpenMUI/$t.prefs" || exit 1; done
+# OpenMUI theme files "Up Rough Dark/Light" (installed to ENVARC:OpenMUI/Themes and ENV:OpenMUI/Themes)
+mkdir -p "$D/UP-MCC/Themes/OpenMUI/Themes"
+for t in Dark Light; do python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$D/UP-MCC/Themes/$t.theme" "$D/UP-MCC/Themes/OpenMUI/Themes/Up Rough $t.prefs" || exit 1; done
 cp "$A/README.md" "$D/README"
 OM=$(mktemp -d "$STAGE/om.XXXXXX")
 (cd "$OM" && lha -xq "$OPENMUI_LHA")
