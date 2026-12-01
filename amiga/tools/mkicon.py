@@ -16,12 +16,25 @@ def rgba(svg_path):
     svg = open(svg_path).read()
     svg = re.sub(r'\s*<rect x="100(\.5)?"[^>]*/>', '', svg)            # the dark rounded plate
     svg = svg.replace('viewBox="0 0 1024 1024"', 'viewBox="222 222 580 580"')
-    png = subprocess.run(['rsvg-convert', '-w', str(SIZE), '-h', str(SIZE)], input=svg.encode(),
+    return decode(subprocess.run(['rsvg-convert', '-w', str(SIZE), '-h', str(SIZE)], input=svg.encode(),
+                                 capture_output=True, check=True).stdout, SIZE)
+
+
+def decode(png, size):
+    """size x size RGBA pixels of PNG bytes (magick scales to size)."""
+    raw = subprocess.run(['magick', 'png:-', '-resize', '%dx%d!' % (size, size), '-depth', '8', 'rgba:-'], input=png,
                          capture_output=True, check=True).stdout
-    raw = subprocess.run(['magick', 'png:-', '-depth', '8', 'rgba:-'], input=png,
-                         capture_output=True, check=True).stdout
-    assert len(raw) == SIZE * SIZE * 4, len(raw)
+    assert len(raw) == size * size * 4, len(raw)
     return [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]
+
+
+def rgba_file(path, size=SIZE):
+    """Pixels of any SVG or PNG file, whole image (the morphos2prefs importer); SVG needs rsvg-convert."""
+    data = open(path, 'rb').read()
+    if b'<svg' in data[:600]:
+        data = subprocess.run(['rsvg-convert', '-w', str(size), '-h', str(size)], input=data,
+                              capture_output=True, check=True).stdout
+    return decode(data, size)
 
 
 def classic_pen(p):
@@ -61,7 +74,7 @@ def chunk(tag, body):
     return tag + struct.pack('>L', len(body)) + body + (b'\0' if len(body) & 1 else b'')
 
 
-def colour_icon(px):
+def colour_icon(px, size=SIZE):
     """FORM ICON: index 0 transparent, the rest RGB quantised to 6 levels per channel."""
     q = lambda c: min(5, (c + 25) // 51) * 51
     palette, index = [(0, 0, 0)], []
@@ -76,14 +89,14 @@ def colour_icon(px):
     assert len(palette) <= 256
     img = rle(bytes(index))
     pal = rle(b''.join(bytes(c) for c in palette))
-    face = struct.pack('>BBBBH', SIZE - 1, SIZE - 1, 0, 0x11, len(palette) * 3 - 1)
+    face = struct.pack('>BBBBH', size - 1, size - 1, 0, 0x11, len(palette) * 3 - 1)
     imag = struct.pack('>BBBBBBHH', 0, len(palette) - 1, 0x03, 1, 1, 8, len(img) - 1, len(pal) - 1) + img + pal
     body = b'ICON' + chunk(b'FACE', face) + chunk(b'IMAG', imag)
     return b'FORM' + struct.pack('>L', len(body)) + body
 
 
-def icon(px, stack):
-    w = h = SIZE
+def icon(px, stack, size=SIZE, otype=3):   # otype: do_Type, 1 disk 2 drawer 3 tool 4 project 5 trashcan
+    w = h = size
     gadget = struct.pack('>LhhhhHHHLLLLLHL',
                          0, 0, 0, w, h,
                          0x0004,        # Flags: GFLG_GADGIMAGE, complement highlight
@@ -94,12 +107,12 @@ def icon(px, stack):
                          1)             # UserData: WB_DISKREVISION
     diskobj = struct.pack('>HH', 0xE310, 1) + gadget + struct.pack(
         '>BBLLllLLl',
-        3, 0,                          # do_Type WBTOOL
+        otype, 0,                      # do_Type (WBTOOL for the app icon)
         0, 0,                          # no default tool, no tooltypes
         NO_ICON_POSITION, NO_ICON_POSITION,
         0, 0, stack)
     image = struct.pack('>hhhhhLBBL', 0, 0, w, h, 2, 1, 3, 0, 0) + planes([classic_pen(p) for p in px], w, h)
-    return diskobj + image + colour_icon(px)
+    return diskobj + image + colour_icon(px, size)
 
 
 def main():

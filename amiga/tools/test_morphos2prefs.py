@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Self-check: python3 -I test_morphos2prefs.py [SKIN_DIR] -- imports a MorphOS skin (default: the owner's FlatPapillon download,
+read only) into the session scratchpad and checks the prefs parse, paths are remapped, palette and icons are well formed."""
+import os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import morphos2prefs, theme2prefs
+
+SKIN = sys.argv[1] if len(sys.argv) > 1 else "/Users/spot/Downloads/FlatPapillon-Skin-1.4/FlatPapillon-Skin-1.4"
+OUT = "/private/tmp/claude-501/-Users-spot-Code-UpRough-makerelease/0ecee339-52b9-4b26-86ca-b3d3d8a095ff/scratchpad/fp-import"
+r = morphos2prefs.convert(SKIN, OUT)
+assert r["variants"] == ["FlatPapillon", "FlatPapillon_BLK"], r["variants"]
+for v in r["variants"]:
+    data = open(os.path.join(OUT, v, "mui.prefs"), "rb").read()
+    ids = theme2prefs.parse(data)
+    assert len(ids) > 150, len(ids)
+    blob = b"\n".join(ids.values())
+    assert b"SYS:Prefs" not in blob, "unmapped absolute path"
+    assert b"5:MUI:Images/%s/%s_Gauge.png" % (v.encode(), v.encode()) in blob
+    assert b"%s/InputTXT.png" % v.encode() in blob and b"\xa7VIS=0" in blob   # MUI 4 syntax unchanged
+    for f in ("FlatPapillon_Gauge.png", "FlatPapillon_GaugeActive.png", "FlatPapillon_SliderBackground.png"):
+        assert os.path.isfile(os.path.join(OUT, "MUI", "Images", v, f.replace("FlatPapillon", v, 1))), f
+    pal = open(os.path.join(OUT, v, "palette.prefs"), "rb").read()
+    assert pal[:4] == b"FORM" and struct.unpack(">L", pal[4:8])[0] == len(pal) - 8 and b"PALT" in pal
+assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "Drawer.mim"))
+assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "InputTXT.png"))
+ic = [f for f in os.listdir(os.path.join(OUT, "Icons"))]
+assert len(ic) > 100, len(ic)
+d = open(os.path.join(OUT, "Icons", "def_drawer.info"), "rb").read()
+assert d[:2] == b"\xe3\x10" and b"FORM" in d and b"ICON" in d and d[78 - 4 - 0:78] is not None
+print("test_morphos2prefs: ok, %d icons, report:\n%s" % (len(ic), "\n".join(r["report"])))

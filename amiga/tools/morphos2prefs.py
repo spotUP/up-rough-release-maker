@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""MorphOS skin folder -> OS 3.x settings for OpenMUI and Workbench (host side; the user runs it on their own download,
+converted third-party assets are never committed or bundled).
+usage: morphos2prefs.py SKIN_DIR OUT_DIR [--install-path MUI:Images] [--wallpaper 1024x768]
+SKIN_DIR holds SYS/ (or is SYS). Output, per skin variant V (a SYS/Prefs/Skins/V with a SkinConfig):
+  OUT/V/mui.prefs        OpenMUI prefs, absolute SYS:Prefs/Skins/V/ paths remapped to <install-path>/V/ ; MUI 4 syntax passes through
+  OUT/V/palette.prefs    ENVARC:Sys/palette.prefs from the SkinConfig pens
+shared: OUT/MUI/Images/<V>/ (.mim brushes, frame and background PNGs; copy to MUI:Images), OUT/Fonts/ (bitmap fonts, needs
+Pillow), OUT/Icons/*.info (GlowIcons from the SVG/PNG icons; SVG needs rsvg-convert, PNG needs magick), OUT/Backdrop/ (wallpaper).
+Skipped: pointers, Ambient.prefs, Advanced.conf, sounds, window/menu art. OUT/REPORT.txt lists what was skipped or missing.
+shortcut: palette colours are 16-bit replicated and the 8-colour pen slots follow first use (4-colour pens above slot 3 become
+pen 1); the wallpaper JPEG is copied as is (needs jpeg.datatype), no WBPattern prefs. Upgrade after a rig check."""
+import argparse, importlib.util, os, re, shutil, struct, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mkicon, theme2prefs
+
+PENS = ["DETAIL", "BLOCK", "TEXT", "SHINE", "SHADOW", "FILL", "FILLTEXT", "BACKGROUND", "HIGHLIGHTTEXT", "BARDETAIL", "BARBLOCK", "BARTRIM"]
+FONT = re.compile(r"^([A-Za-z][^/:\x00]*)/(\d+)(/c[0-9a-fA-F]{6})?$")   # "Nunito Sans Light/22/c0094d6"; "/+10" relative sizes do not match
+ICON_TYPE = [("trash", 5), ("disk", 1), ("drawer", 2)]                   # first name match wins, else project
+ICON_SIZE = 48
+
+
+def skin_config(path):
+    """({SYSTEMPEN/USERPEN n: 0xRRGGBB}, {DETAIL..BARTRIM: pen n}) from a SkinConfig."""
+    col, pen = {}, {}
+    for line in open(path, encoding="latin-1"):
+        w = line.split(";")[0].split()
+        if len(w) == 3 and w[0] in ("SYSTEMPEN", "USERPEN"):
+            col[int(w[1])] = int(w[2], 16)
+        elif len(w) == 2 and w[0].endswith("PEN") and w[0][:-3] in PENS:
+            pen[w[0][:-3]] = int(w[1])
+    return col, pen
+
+
+def palette_prefs(col, pen):
+    """PREF PALT chunk (struct PalettePrefs: 4 reserved longs, 4- and 8-colour pen arrays of 32, 32 ColorSpec)."""
+    slot = {n: n for n in range(4)}   # skin pen -> screen colour; user pens take 4..7 in order of first use
+    for p in (pen[k] for k in PENS if k in pen):
+        if p not in slot and len(slot) < 8:
+            slot[p] = len(slot)
+    pens8 = [slot.get(pen.get(k, 1), 1) for k in PENS]
+    pens4 = [s if s < 4 else 1 for s in pens8]
+    arr = lambda a: struct.pack(">32H", *(a + [0xFFFF] * (32 - len(a))))
+    specs = b"".join(struct.pack(">hHHH", s, *((c >> sh & 255) * 0x101 for sh in (16, 8, 0))) for p, s in sorted(slot.items(), key=lambda x: x[1]) for c in [col[p]])
+    body = bytes(16) + arr(pens4) + arr(pens8) + specs + struct.pack(">hHHH", -1, 0, 0, 0)
+    body += bytes(400 - len(body))
+    out = b"FORM\0\0\0\0PREF" + theme2prefs.chunk(b"PRHD", bytes(6)) + theme2prefs.chunk(b"PALT", body)
+    return out[:4] + struct.pack(">L", len(out) - 8) + out[8:]
+
+
+def remap_prefs(data, variant, install):
+    """(new prefs bytes, relative image paths still referenced, font specs). Only absolute SYS:Prefs/Skins/<v>/ paths change."""
+    ids = theme2prefs.parse(data)
+    refs, fonts = set(), set()
+    for k, v in ids.items():
+        s = v.rstrip(b"\0").decode("latin-1")
+        n = re.sub(r"SYS:Prefs/Skins/([^/]+)/", lambda m: "%s/%s/" % (install.rstrip("/"), m.group(1)), s)
+        ids[k] = n.encode("latin-1") + b"\0" if n != s else v
+        for m in re.finditer(r"(?:^\d:|^:[0-9a-fA-F]{5}:)([^\x00\xa7]+\.(?:png|mim))", n):
+            refs.add(m.group(1))
+        if FONT.match(s):
+            fonts.add(s)
+    return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), refs, fonts
+
+
+def icon_type(name):
+    return next((t for key, t in ICON_TYPE if key in name.lower()), 4)
+
+
+def find_ttf(ttfdir, family):
+    key = lambda s: re.sub(r"[^a-z]", "", s.lower())
+    for f in sorted(os.listdir(ttfdir)) if os.path.isdir(ttfdir) else []:
+        if f.lower().endswith(".ttf") and key(os.path.splitext(f)[0]) in (key(family), key(family) + "regular"):
+            return os.path.join(ttfdir, f)
+
+
+def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
+    sysdir = os.path.join(skin, "SYS") if os.path.isdir(os.path.join(skin, "SYS")) else skin
+    skins = os.path.join(sysdir, "Prefs", "Skins")
+    report, fonts, refs = [], set(), {}
+    variants = sorted(v for v in os.listdir(skins) if os.path.isfile(os.path.join(skins, v, "SkinConfig")))
+    assert variants, "no skin variant (a Prefs/Skins/<name>/SkinConfig) under " + skins
+    for v in variants:   # both variants' assets land in one tree: a prefs may name the other variant's art (FlatPapillon_BLK/group_Shadow.png)
+        dst = os.path.join(out, "MUI", "Images", v)
+        os.makedirs(dst, exist_ok=True)
+        for src in (os.path.join(sysdir, "Prefs", "MUIGfx", v), os.path.join(sysdir, "Prefs", "MUIGfx", "frames", v), os.path.join(skins, v)):
+            for f in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+                if f.lower().endswith((".mim", ".png")) and os.path.isfile(os.path.join(src, f)) and (src != os.path.join(skins, v) or f.startswith(v)):
+                    shutil.copyfile(os.path.join(src, f), os.path.join(dst, f))   # skin dir: only the MUI backgrounds (<V>_*.png), not window art
+    for v in variants:
+        os.makedirs(os.path.join(out, v), exist_ok=True)
+        prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install)
+        fonts |= f
+        open(os.path.join(out, v, "mui.prefs"), "wb").write(prefs)
+        open(os.path.join(out, v, "palette.prefs"), "wb").write(palette_prefs(*skin_config(os.path.join(skins, v, "SkinConfig"))))
+        for r in sorted(refs[v]):
+            if not os.path.isfile(os.path.join(out, "MUI", "Images", r[len(install.rstrip("/")) + 1:] if r.startswith(install) else r)):
+                report.append("missing image (not in the skin, MUI falls back): %s in %s/mui.prefs" % (r, v))
+    # fonts: one bitmap font per family at every absolute size the prefs use
+    need = {}
+    for s in fonts:
+        m = FONT.match(s)
+        need.setdefault(m.group(1), set()).add(int(m.group(2)))
+    have_pil = importlib.util.find_spec("PIL") is not None
+    for fam, sizes in sorted(need.items()):
+        ttf = find_ttf(os.path.join(sysdir, "Fonts", "_ttf"), fam)
+        if not ttf:
+            report.append("font not in the skin (no TTF): %s %s" % (fam, sorted(sizes)))
+        elif not have_pil:
+            report.append("font skipped, Pillow missing (run in a venv with Pillow): %s %s" % (fam, sorted(sizes)))
+        else:
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ttf2amigafont.py"), ttf,
+                            os.path.join(out, "Fonts"), fam] + [str(n) for n in sorted(sizes)], check=True)
+    # icons: every .info in SYS (SVG or PNG) except pointers (PNG .info under Pointers are mouse pointers)
+    n_icons = 0
+    for root, _, files in os.walk(sysdir):
+        if "Pointers" in root.split(os.sep):
+            continue
+        for f in sorted(files):
+            if not f.endswith(".info"):
+                continue
+            p = os.path.join(root, f)
+            head = open(p, "rb").read(600)
+            try:
+                if b"<svg" in head and not shutil.which("rsvg-convert"):
+                    raise FileNotFoundError("rsvg-convert")
+                data = mkicon.icon(mkicon.rgba_file(p, ICON_SIZE), 0, ICON_SIZE, icon_type(f))
+            except (FileNotFoundError, subprocess.CalledProcessError, AssertionError) as e:
+                report.append("icon skipped (%s): %s" % (type(e).__name__, os.path.relpath(p, sysdir)))
+                continue
+            dst = os.path.join(out, "Icons", os.path.relpath(p, sysdir))   # keep the folder: mime deficons repeat names
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(data)
+            n_icons += 1
+    # backdrop
+    wp = os.path.join(sysdir, "Prefs", "Wallpapers", wallpaper)
+    if os.path.isdir(wp) and os.listdir(wp):
+        os.makedirs(os.path.join(out, "Backdrop"), exist_ok=True)
+        for f in os.listdir(wp):
+            shutil.copyfile(os.path.join(wp, f), os.path.join(out, "Backdrop", f))
+    else:
+        report.append("no wallpaper folder for %s" % wallpaper)
+    report.append("skipped by design: pointers, Ambient.prefs, Advanced.conf, sounds, window/menu/requester art")
+    open(os.path.join(out, "REPORT.txt"), "w").write("\n".join(report) + "\n")
+    return dict(variants=variants, icons=n_icons, fonts=need, report=report)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("skin")
+    ap.add_argument("out")
+    ap.add_argument("--install-path", default="MUI:Images")
+    ap.add_argument("--wallpaper", default="1024x768")
+    a = ap.parse_args()
+    r = convert(a.skin, a.out, a.install_path, a.wallpaper)
+    print("morphos2prefs: variants %s, %d icons, fonts %s" % (r["variants"], r["icons"], {k: sorted(v) for k, v in r["fonts"].items()}), file=sys.stderr)
+    print("\n".join(r["report"]), file=sys.stderr)

@@ -78,6 +78,11 @@ def prefs(theme_text, extra=False):
             rec += rec_str(cid, lead + "%06X" % int(t[key], 16))   # KeyError: the theme lacks a colour we need
     if extra:
         rec += theme_records(t)
+    return form(rec)
+
+
+def form(rec):
+    """FORM PREF around raw MUIC records (also used by morphos2prefs)."""
     out = b"FORM" + struct.pack(">L", 0) + b"PREF" + chunk(b"PRHD", bytes(6)) + chunk(b"MUIC", rec)
     return out[:4] + struct.pack(">L", len(out) - 8) + out[8:]
 
