@@ -4,12 +4,12 @@
  *
  * Usage: Run >NIL: GadgetSkin [FROM <file>]   (CTRL-C to remove)
  *
- * Mechanism: swaps sysiclass's cl_Dispatcher.h_Entry. Our entry handles
- * IM_DRAW / IM_DRAWFRAME for objects whose SYSIA_Which has art; everything
- * else goes to the original dispatcher unchanged. SYSIA_Which is read from the
- * object's instance data, not remembered at OM_NEW: Intuition V40 creates
- * window gadget images once per screen and caches them (ROM fe0c66,
- * screen+438), so gadgets on an already open screen never pass OM_NEW.
+ * Mechanism: swaps sysiclass's cl_Dispatcher.h_Entry. Our entry tracks
+ * OM_NEW / OM_DISPOSE and handles IM_DRAW / IM_DRAWFRAME for objects whose
+ * SYSIA_Which has art; everything else goes to the original dispatcher.
+ * Intuition V40 creates window gadget images once per screen and caches them
+ * (ROM fe0c66, screen+438), so images of an already open screen never pass
+ * OM_NEW; those are matched at draw time to the system gadget rendering them.
  */
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -41,6 +41,7 @@ static const char version[] = "$VER: GadgetSkin 1.0 (01.12.2026)";
 
 #define DEFAULT_PATH "ENV:Sys/GadgetSkin.gsk"
 #define MAX_ART 16
+#define MAX_OBJ 256 /* shortcut: fixed side table, objects past 256 are looked up on every draw; grow to a hash if users hit it */
 
 struct Art {
     UBYTE which, frames;
@@ -52,7 +53,18 @@ struct Art {
 static struct Art arts[MAX_ART];
 static UWORD nart;
 static UBYTE *file_buf;
-static LONG which_off = -1; /* byte offset of SYSIA_Which in sysiclass instance data */
+/*
+ * sysiclass (KS 3.1 intuition 40.85) keeps no SYSIA_Which in its instance data: OM_NEW maps
+ * Which to a table index and pre-renders a bitmap, IM_DRAW only blits it. So the image type
+ * comes from OM_NEW's tags, or for images made before GadgetSkin started (the per-screen
+ * cache), from the system gadget whose GadgetRender is the image.
+ */
+struct ObjArt {
+    Object *obj;
+    struct Art *art;
+};
+
+static struct ObjArt objs[MAX_OBJ];
 
 static struct IClass *sysi_class;
 static HOOKFUNC orig_entry;
@@ -125,6 +137,87 @@ static struct Art *art_for(ULONG which)
         if (arts[i].which == which)
             return &arts[i];
     return NULL;
+}
+
+/* ---------- object side table ---------- */
+
+static void obj_add(Object *o, struct Art *a)
+{
+    UWORD i;
+    Forbid();
+    for (i = 0; i < MAX_OBJ; i++)
+        if (!objs[i].obj) {
+            objs[i].art = a;
+            objs[i].obj = o;
+            break;
+        }
+    Permit();
+}
+
+static void obj_remove(Object *o)
+{
+    UWORD i;
+    Forbid();
+    for (i = 0; i < MAX_OBJ; i++)
+        if (objs[i].obj == o) {
+            objs[i].obj = NULL;
+            break;
+        }
+    Permit();
+}
+
+static struct Art *obj_art(Object *o)
+{
+    UWORD i;
+    for (i = 0; i < MAX_OBJ; i++)
+        if (objs[i].obj == o)
+            return objs[i].art;
+    return NULL;
+}
+
+/* SYSIA_Which of the image a system gadget of this GadgetType shows, or -1. */
+static LONG which_for_gtype(UWORD type)
+{
+    if (!(type & GTYP_SYSGADGET))
+        return -1;
+    switch (type & GTYP_SYSTYPEMASK) {
+    case GTYP_SIZING: return SIZEIMAGE;
+    case GTYP_WDEPTH: return DEPTHIMAGE;
+    case GTYP_SDEPTH: return SDEPTHIMAGE;
+    case GTYP_WZOOM:  return ZOOMIMAGE;
+    case GTYP_CLOSE:  return CLOSEIMAGE;
+    }
+    return -1;
+}
+
+static LONG which_in(struct Gadget *g, Object *o)
+{
+    for (; g; g = g->NextGadget)
+        if (g->GadgetRender == (APTR)o)
+            return which_for_gtype(g->GadgetType);
+    return -1;
+}
+
+/* Art for an image not seen at OM_NEW: find the system gadget that renders it. */
+static struct Art *art_from_gadgets(Object *o)
+{
+    struct Screen *s;
+    struct Window *w;
+    LONG which = -1;
+    struct Art *a = NULL;
+
+    /* shortcut: Forbid, not LockIBase (callers hold layer locks; LockIBase would invert
+       Intuition's lock order); upgrade if a window-close race shows */
+    Forbid();
+    for (s = IntuitionBase->FirstScreen; s && which < 0; s = s->NextScreen) {
+        which = which_in(s->FirstGadget, o);
+        for (w = s->FirstWindow; w && which < 0; w = w->NextWindow)
+            which = which_in(w->FirstGadget, o);
+    }
+    Permit();
+    if (which >= 0 && (a = art_for(which)))
+        obj_add(o, a); /* not found: no negative cache, a later gadget may still adopt it */
+    return a;
 }
 
 /* ---------- drawing ---------- */
@@ -280,9 +373,19 @@ static ULONG skin_dispatch(struct IClass *cl __asm("a0"), Object *o __asm("a2"),
 
     __asm volatile("addq.l #1,%0" : "+m"(in_flight) : : "cc");
     switch (msg->MethodID) {
+    case OM_NEW:
+        rc = call_orig(cl, o, msg);
+        if (rc && (a = art_for(GetTagData(SYSIA_Which, ~0UL, ((struct opSet *)msg)->ops_AttrList))))
+            obj_add((Object *)rc, a);
+        break;
+    case OM_DISPOSE:
+        obj_remove(o);
+        rc = call_orig(cl, o, msg);
+        break;
     case IM_DRAW:
     case IM_DRAWFRAME:
-        a = art_for(((UBYTE *)INST_DATA(cl, o))[which_off]);
+        if (!(a = obj_art(o)))
+            a = art_from_gadgets(o);
         if (a && draw_art(o, (struct impDraw *)msg, a))
             rc = 0;
         else
@@ -298,51 +401,26 @@ static ULONG skin_dispatch(struct IClass *cl __asm("a0"), Object *o __asm("a2"),
 
 /* ---------- install / remove ---------- */
 
-/* Index of the instance-data byte equal to which[i] in every data[i], or -1. */
-static LONG find_which_off(UBYTE *const *data, const UBYTE *which, UWORD n, ULONG size)
-{
-    ULONG k;
-    UWORD i;
-    for (k = 0; k < size; k++) {
-        for (i = 0; i < n && data[i][k] == which[i]; i++)
-            ;
-        if (i == n)
-            return (LONG)k;
-    }
-    return -1;
-}
-
-/* Finds sysiclass and calibrates which_off from throwaway objects of known SYSIA_Which. */
+/* Finds sysiclass from a throwaway object (no public pointer to it in OS 3.1). */
 static struct IClass *find_sysiclass(void)
 {
-    static const UBYTE probe[] = { DEPTHIMAGE, ZOOMIMAGE, SIZEIMAGE, CLOSEIMAGE, SDEPTHIMAGE,
-                                   LEFTIMAGE, UPIMAGE, RIGHTIMAGE, DOWNIMAGE };
     struct Screen *s = LockPubScreen(NULL);
     struct DrawInfo *dri;
     struct IClass *cl = NULL;
-    Object *o[sizeof(probe)];
-    UBYTE *data[sizeof(probe)], which[sizeof(probe)];
-    UWORD i, n = 0;
+    Object *o;
 
     if (!s)
         return NULL;
     if ((dri = GetScreenDrawInfo(s))) {
-        for (i = 0; i < sizeof(probe); i++)
-            if ((o[n] = NewObject(NULL, (UBYTE *)"sysiclass", SYSIA_DrawInfo, (ULONG)dri,
-                                  SYSIA_Which, probe[i], TAG_END)))
-                which[n++] = probe[i];
-        if (n >= 3) { /* fewer probes could match a stray field by chance */
-            cl = OCLASS(o[0]);
-            for (i = 0; i < n; i++)
-                data[i] = INST_DATA(cl, o[i]);
-            which_off = find_which_off(data, which, n, cl->cl_InstSize);
+        o = NewObject(NULL, (UBYTE *)"sysiclass", SYSIA_DrawInfo, (ULONG)dri, SYSIA_Which, CLOSEIMAGE, TAG_END);
+        if (o) {
+            cl = OCLASS(o);
+            DisposeObject(o);
         }
-        for (i = 0; i < n; i++)
-            DisposeObject(o[i]);
         FreeScreenDrawInfo(s, dri);
     }
     UnlockPubScreen(NULL, s);
-    return which_off >= 0 ? cl : NULL;
+    return cl;
 }
 
 static BOOL try_remove(void)
@@ -388,7 +466,7 @@ int main(void)
     }
     FreeArgs(rda);
     if (!(sysi_class = find_sysiclass())) {
-        PutStr("GadgetSkin: sysiclass or its SYSIA_Which field not found\n");
+        PutStr("GadgetSkin: sysiclass not found\n");
         goto out;
     }
 

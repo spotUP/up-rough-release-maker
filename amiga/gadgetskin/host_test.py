@@ -4,8 +4,9 @@
 1. ROM proof (Kickstart 3.1 intuition 40.85, skipped if the ROM is absent): window gadget images
    come from a per-screen cache at Screen+438+which*4; NewObject runs only on an empty slot, so
    images of an already open screen never pass OM_NEW after GadgetSkin starts.
-2. find_which_off() from gadgetskin.c, compiled for the host, finds the SYSIA_Which byte in
-   synthetic instance data whatever its width or offset.
+2. ROM proof: sysiclass instance data is 16 bytes of pre-rendered state; SYSIA_Which is not kept,
+   so GadgetSkin must learn it at OM_NEW or from the system gadget rendering the image.
+3. which_for_gtype() from gadgetskin.c, compiled for the host, maps system gadget types to Which.
 Usage: host_test.py [kickstart.rom]
 """
 import os, re, subprocess, sys, tempfile
@@ -29,30 +30,47 @@ def rom_check():
     print('[OK] ROM: sysiclass gadget images cached per screen, NewObject only on empty slot')
 
 
-def which_off_check():
+def sysiclass_rom_check():
+    if not os.path.isfile(ROM):
+        print('[SKIP] sysiclass ROM check: %s missing' % ROM)
+        return
+    rom = open(ROM, 'rb').read()
+    at = lambda a, n: rom[a - 0xF80000:a - 0xF80000 + n]
+    assert at(0xFD98EC, 6) == bytes.fromhex('2f3c00fd9938'), 'sysiclass dispatcher fd9938 pushed for MakeClass'
+    assert at(0xFD98F2, 4) == bytes.fromhex('48780010'), 'sysiclass InstSize 16'
+    print('[OK] ROM: sysiclass has 16 bytes instance data, filled from a render table (no SYSIA_Which kept)')
+
+
+def gtype_check():
     src = open(os.path.join(HERE, 'gadgetskin.c')).read()
-    fn = re.search(r'static LONG find_which_off\(.*?\n}\n', src, re.S).group(0)
+    fn = re.search(r'static LONG which_for_gtype\(.*?\n}\n', src, re.S).group(0)
     test = r'''
 #include <stdio.h>
-#include <string.h>
-typedef unsigned char UBYTE; typedef unsigned short UWORD; typedef unsigned long ULONG; typedef long LONG;
+typedef unsigned short UWORD; typedef long LONG;
+#define GTYP_SYSGADGET 0x8000
+#define GTYP_SYSTYPEMASK 0x00F0
+#define GTYP_SIZING 0x0010
+#define GTYP_WDRAGGING 0x0020
+#define GTYP_WDEPTH 0x0040
+#define GTYP_SDEPTH 0x0050
+#define GTYP_WZOOM 0x0060
+#define GTYP_CLOSE 0x0080
+#define DEPTHIMAGE 0
+#define ZOOMIMAGE 1
+#define SIZEIMAGE 2
+#define CLOSEIMAGE 3
+#define SDEPTHIMAGE 5
 %s
 int main(void) {
-    static const UBYTE which[] = {0, 1, 2, 3, 5, 10, 11, 12, 13};
-    UBYTE buf[9][40]; UBYTE *data[9]; int i, off, width, fails = 0;
-    for (width = 1; width <= 4; width *= 2)
-        for (off = 0; off + width <= 40; off += width) {
-            for (i = 0; i < 9; i++) {
-                memset(buf[i], 0, 40);
-                buf[i][(off + 7) %% 40] = (UBYTE)(0x40 + i); /* per-object noise */
-                buf[i][off + width - 1] = which[i];          /* big-endian low byte */
-                data[i] = buf[i];
-            }
-            if (((off + 7) %% 40) >= off && ((off + 7) %% 40) < off + width) continue;
-            if (find_which_off(data, which, 9, 40) != off + width - 1) { printf("FAIL w=%%d off=%%d\n", width, off); fails++; }
-        }
-    for (i = 0; i < 9; i++) { memset(buf[i], 0x55, 40); data[i] = buf[i]; }
-    if (find_which_off(data, which, 9, 40) != -1) { puts("FAIL absent"); fails++; }
+    int fails = 0;
+    fails += which_for_gtype(0x8080) != 3;  /* close */
+    fails += which_for_gtype(0x8040) != 0;  /* window depth */
+    fails += which_for_gtype(0x8060) != 1;  /* zoom */
+    fails += which_for_gtype(0x8010) != 2;  /* sizing */
+    fails += which_for_gtype(0x8050) != 5;  /* screen depth */
+    fails += which_for_gtype(0x8020) != -1; /* drag bar has no image */
+    fails += which_for_gtype(0x0080) != -1; /* not a system gadget */
+    fails += which_for_gtype(0x0001) != -1; /* boolean app gadget */
     return fails;
 }
 ''' % fn
@@ -61,9 +79,10 @@ int main(void) {
         open(c, 'w').write(test)
         subprocess.run(['cc', '-Wall', '-o', exe, c], check=True)
         r = subprocess.run([exe], capture_output=True, text=True)
-        assert r.returncode == 0, r.stdout
-    print('[OK] find_which_off: byte/word/long field at every offset found, absent field -> -1')
+        assert r.returncode == 0, '%d mapping failures' % r.returncode
+    print('[OK] which_for_gtype: close/depth/zoom/size/screen-depth mapped, others -> -1')
 
 
 rom_check()
-which_off_check()
+sysiclass_rom_check()
+gtype_check()
