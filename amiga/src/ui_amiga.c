@@ -1324,14 +1324,21 @@ static void shell_guess_type(Object *type_cycle, Object *platform_field) {
     if (guess[0]) shell_set_type(type_cycle, guess);
 }
 
-/* One phase of a long step in the status line, drawn at once (the step blocks MUI until it returns). */
-static void shell_phase(Object *app, Object *status, int step, const char *text) {
-    ULONG sigs = 0;
+/* One NewInput inside a step that blocks MUI: draws pending changes, and a Quit or CTRL-C it takes is kept in g_net_quit,
+ * which the main loop checks before it Waits (the id is gone once taken). Returns nonzero when quitting. */
+static int shell_step_input(Object *app) {
+    ULONG sigs = 0, id = DoMethod(app, MUIM_Application_NewInput, (ULONG)&sigs);
+    if (id == (ULONG)MUIV_Application_ReturnID_Quit || (SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0) g_net_quit = 1;
+    return g_net_quit;
+}
+
+/* One phase of a long step in the status line, drawn at once (the step blocks MUI until it returns). Nonzero: quitting. */
+static int shell_phase(Object *app, Object *status, int step, const char *text) {
     char line[160];
     rp_phase_line(step, RP_PHASES, text, line, sizeof(line));
     SetAttrs(g_gauge, UPA_Progress_Value, (ULONG)rp_phase_percent(step, RP_PHASES), MUIA_ShowMe, (ULONG)TRUE, TAG_DONE);
     SetAttrs(status, UPA_Text_Contents, (ULONG)line, TAG_DONE);
-    DoMethod(app, MUIM_Application_NewInput, (ULONG)&sigs);
+    return shell_step_input(app);
 }
 
 /* The generated release texts and the names around them; Build packs them, the Preview tab shows them. */
@@ -1669,16 +1676,16 @@ static void shell_build(Object *app, Object *status, const rp_group *groups, Obj
     {
         char outer[288], inner[352], work[416], nfo_name[384], archive[384], *cmd, done[448];
         struct stat st;
-        shell_phase(app, status, 1, "Staging the release drawer...");
         snprintf(outer, sizeof(outer), "T:rp-%s", base);
         snprintf(inner, sizeof(inner), "%s/%s", outer, base);
+        if (shell_phase(app, status, 1, "Staging the release drawer...") != 0) goto build_quit; /* after outer: build_end removes it */
         if (rp_make_dirs(inner, errmsg, sizeof(errmsg)) != 0) goto build_fail;
         snprintf(work, sizeof(work), "%s/file_id.diz", outer);
         if (rp_write_file(work, rendered, strlen(rendered), errmsg, sizeof(errmsg)) != 0) goto build_fail;
         free(rendered);
         rendered = NULL;
         if (nfo != NULL) {
-            shell_phase(app, status, 2, "Writing the NFO...");
+            if (shell_phase(app, status, 2, "Writing the NFO...") != 0) goto build_quit;
             snprintf(nfo_name, sizeof(nfo_name), "%s/%s.NFO", outer, base);
             if (rp_write_file(nfo_name, nfo, strlen(nfo), errmsg, sizeof(errmsg)) != 0) goto build_fail;
             free(nfo);
@@ -1689,7 +1696,7 @@ static void shell_build(Object *app, Object *status, const rp_group *groups, Obj
          * hand: its contents belong directly in the release drawer. */
         if (g_paths.n > 0) {
             size_t pi;
-            shell_phase(app, status, 3, "Copying the files...");
+            if (shell_phase(app, status, 3, "Copying the files...") != 0) goto build_quit;
             for (pi = 0; pi < g_paths.n; pi++) {
                 const char *src = g_paths.path[pi];
                 DIR *scan = same_name_fold(base_name_of(src), base) ? opendir(src) : NULL;
@@ -1757,7 +1764,10 @@ static void shell_build(Object *app, Object *status, const rp_group *groups, Obj
         {
             char packing[96];
             snprintf(packing, sizeof(packing), "Packing %s...", packed);
-            shell_phase(app, status, 4, packing);
+            if (shell_phase(app, status, 4, packing) != 0) {
+                free(cmd);
+                goto build_quit;
+            }
         }
         if (rp_run_command(outer, cmd, errmsg, sizeof(errmsg)) != 0) {
             free(cmd);
@@ -1769,7 +1779,7 @@ static void shell_build(Object *app, Object *status, const rp_group *groups, Obj
         {
             char finaldir[384];
             snprintf(finaldir, sizeof(finaldir), "%s/%s", root, base);
-            shell_phase(app, status, 5, "Moving the release drawer...");
+            shell_phase(app, status, 5, "Moving the release drawer..."); /* archive written: finish the move, the main loop then quits */
             if (rp_move_dir(outer, finaldir, errmsg, sizeof(errmsg)) != 0) goto build_fail;
         }
         if (dry) {
@@ -1783,6 +1793,8 @@ static void shell_build(Object *app, Object *status, const rp_group *groups, Obj
         shell_mark(NULL);
         shell_toast(SHELL_TOAST_OK, done);
         goto build_end;
+    build_quit: /* the main loop ends the app once Build returns; build_end still clears the staging drawer */
+        snprintf(errmsg, sizeof(errmsg), "Quitting.");
     build_fail:
         if (dry) {
             /* a read-only PROGDIR: or a missing drawer names itself in errmsg; the prefix says it was the preview's archive */
@@ -1907,7 +1919,7 @@ static void shell_net_busy(int on) {
 static int shell_online(Object *app, Object *status, int action, const rp_group *groups, Object *group_cycle,
                          Object *name_field, Object *code_field, Object *platform_field, Object *desc_field,
                          Object *format_cycle) {
-    ULONG gactive = 0, active = 0, sigs = 0;
+    ULONG gactive = 0, active = 0;
     const rp_group *g;
     char code[40], base[64], packed[72], archive[160], diz[160], msg[400], pub_creators[256];
     int rc = -1;
@@ -1933,7 +1945,7 @@ static int shell_online(Object *app, Object *status, int action, const rp_group 
         return -1;
     }
     SetAttrs(status, UPA_Text_Contents, (ULONG) "Working...", TAG_DONE);
-    DoMethod(app, MUIM_Application_NewInput, (ULONG)&sigs);
+    if (shell_step_input(app) != 0) return -1;
     if (action == ID_PUBLISH || action == ID_DOOR) {
         if (!rp_gate_open(&g_gate, shell_form_state(group_cycle, name_field, code_field, platform_field, desc_field, format_cycle))) {
             SetAttrs(status, UPA_Text_Contents, (ULONG)(g_gate.built ? "The form changed since Build - press Build again first." : "Press Build first: Publish unlocks after a Build in this session."), TAG_DONE);
@@ -1988,7 +2000,7 @@ static int shell_online(Object *app, Object *status, int action, const rp_group 
 static void shell_aminet(Object *app, Object *status, const rp_group *groups, Object *group_cycle,
                          Object *name_field, Object *platform_field, Object *code_field, Object *desc_field, Object *format_cycle, Object *type_field,
                          Object *arch_field, Object *uname_field, Object *email_field, int preview_only) {
-    ULONG gactive = 0, active = 0, sigs = 0;
+    ULONG gactive = 0, active = 0;
     const rp_group *g;
     char code[40], base[64], packed[72], archive[160], creators[256], msg[400];
     ULONG arch_active = 0;
@@ -2009,7 +2021,7 @@ static void shell_aminet(Object *app, Object *status, const rp_group *groups, Ob
     snprintf(packed, sizeof(packed), "%s.%s", base, active ? "ZIP" : "LHA");
     snprintf(archive, sizeof(archive), "PROGDIR:releases/%s", packed);
     SetAttrs(status, UPA_Text_Contents, (ULONG) "Working...", TAG_DONE);
-    DoMethod(app, MUIM_Application_NewInput, (ULONG)&sigs);
+    if (shell_step_input(app) != 0) return;
     creators[0] = '\0';
     ncredits = shell_credits();
     if (ncredits > 0) {

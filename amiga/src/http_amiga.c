@@ -102,9 +102,9 @@ static int split_url(const char *url, int *tls, char *host, size_t hcap, int *po
     return 0;
 }
 
-/* read_sec: the read and write limit once connected; the connect itself gets RP_HTTP_CONNECT_SEC.
- * shortcut: DNS and connect still block the caller (up to RP_HTTP_CONNECT_SEC plus the resolver);
- * make the connect non-blocking with WaitSelect if that freeze proves too long. */
+/* read_sec: the read and write limit once connected; the connect itself gets RP_HTTP_CONNECT_SEC, pumped like a read.
+ * shortcut: gethostbyname blocks the caller (no pump, Quit unseen) for the resolver's time; move DNS to a helper
+ * process if a slow resolver freezes the window too long. */
 static int connect_to(const char *host, int port, int read_sec, rp_http_resp *resp)
 {
     struct hostent *he = gethostbyname((STRPTR)host);
@@ -130,11 +130,15 @@ static int connect_to(const char *host, int port, int read_sec, rp_http_resp *re
     IoctlSocket(s, FIONBIO, (APTR)&nb);
     rc = connect(s, (struct sockaddr *)&sa, sizeof sa);
     if (rc < 0 && Errno() == EINPROGRESS) {
-        FD_ZERO(&wfds);
-        FD_SET(s, &wfds);
-        tv.tv_secs = RP_HTTP_CONNECT_SEC; tv.tv_micro = 0;
-        rc = (WaitSelect(s + 1, NULL, &wfds, NULL, &tv, NULL) > 0 &&
-              getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &soerrlen) == 0 && soerr == 0) ? 0 : -1;
+        io_sec = RP_HTTP_CONNECT_SEC;
+        if (rp_net_pump) rc = wait_sock(s, 1, 0, 0) == 1 ? 0 : -1; /* 200 ms slices: Cancel, Quit and CTRL-C are seen */
+        else {
+            FD_ZERO(&wfds);
+            FD_SET(s, &wfds);
+            tv.tv_secs = RP_HTTP_CONNECT_SEC; tv.tv_micro = 0;
+            rc = WaitSelect(s + 1, NULL, &wfds, NULL, &tv, NULL) > 0 ? 0 : -1;
+        }
+        if (rc == 0) rc = (getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &soerrlen) == 0 && soerr == 0) ? 0 : -1;
     }
     nb = 0;
     IoctlSocket(s, FIONBIO, (APTR)&nb);
