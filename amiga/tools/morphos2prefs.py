@@ -5,7 +5,7 @@ usage: morphos2prefs.py SKIN_DIR OUT_DIR [--install-path MUI:Images] [--wallpape
 SKIN_DIR holds SYS/ (or is SYS). Output, per skin variant V (a SYS/Prefs/Skins/V with a SkinConfig):
   OUT/V/mui.prefs        OpenMUI prefs, absolute SYS:Prefs/Skins/V/ paths remapped to <install-path>/V/ ; MUI 4 syntax passes through
   OUT/V/palette.prefs    ENVARC:Sys/palette.prefs from the SkinConfig pens
-shared: OUT/MUI/Images/<V>/ (.mim brushes, frame and background PNGs; copy to MUI:Images), OUT/Fonts/ (bitmap fonts, needs
+shared: OUT/MUI/Images/<V>/ (.mim brushes, background PNGs) and OUT/MUI/Images/frames/<V>/ (MUI 4 picture frame PNGs); copy to MUI:Images, OUT/Fonts/ (bitmap fonts, needs
 Pillow), OUT/Icons/*.info (GlowIcons from the SVG/PNG icons; SVG needs rsvg-convert, PNG needs magick), OUT/Backdrop/ (wallpaper).
 Skipped: pointers, Ambient.prefs, Advanced.conf, sounds, window/menu art. OUT/REPORT.txt lists what was skipped or missing.
   OUT/V/GadgetSkin.gsk   GSK1 window gadget art (gadgetskin_pack.pack_skin), install as ENVARC:Sys/GadgetSkin.gsk
@@ -100,9 +100,10 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
     variants = sorted(v for v in os.listdir(skins) if os.path.isfile(os.path.join(skins, v, "SkinConfig")))
     assert variants, "no skin variant (a Prefs/Skins/<name>/SkinConfig) under " + skins
     for v in variants:   # both variants' assets land in one tree: a prefs may name the other variant's art (FlatPapillon_BLK/group_Shadow.png)
-        dst = os.path.join(out, "MUI", "Images", v)
-        os.makedirs(dst, exist_ok=True)
         for src in (os.path.join(sysdir, "Prefs", "MUIGfx", v), os.path.join(sysdir, "Prefs", "MUIGfx", "frames", v), os.path.join(skins, v)):
+            # MUI 4 picture frame specs (":02264:V/Button.png") are relative to MUI:Images/frames/, other images to MUI:Images/
+            dst = os.path.join(out, "MUI", "Images", *(["frames", v] if os.path.basename(os.path.dirname(src)) == "frames" else [v]))
+            os.makedirs(dst, exist_ok=True)
             for f in sorted(os.listdir(src)) if os.path.isdir(src) else []:
                 if f.lower().endswith((".mim", ".png")) and os.path.isfile(os.path.join(src, f)) and (src != os.path.join(skins, v) or f.startswith(v)):
                     shutil.copyfile(os.path.join(src, f), os.path.join(dst, short_name(f, v, renames)))   # skin dir: only the MUI backgrounds (<V>_*.png), not window art

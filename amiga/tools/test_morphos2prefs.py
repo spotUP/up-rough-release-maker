@@ -18,7 +18,9 @@ for v in r["variants"]:
     assert b"5:MUI:Images/%s/%s_Gauge.png" % (v.encode(), v.encode()) in blob
     assert b"%s/InputTXT.png" % v.encode() in blob and b"\xa7VIS=0" in blob   # MUI 4 syntax unchanged
     for f in ("FlatPapillon_Gauge.png", "FlatPapillon_GaugeActive.png", "FlatPapillon_SliderBackground.png"):
-        assert os.path.isfile(os.path.join(OUT, "MUI", "Images", v, f.replace("FlatPapillon", v, 1))), f
+        f = f.replace("FlatPapillon", v, 1)
+        f = f if len(f) <= 30 else f[len(v) + 1:]   # short_name: FFS takes 30 characters
+        assert os.path.isfile(os.path.join(OUT, "MUI", "Images", v, f)), f
     pal = open(os.path.join(OUT, v, "palette.prefs"), "rb").read()
     assert pal[:4] == b"FORM" and struct.unpack(">L", pal[4:8])[0] == len(pal) - 8 and b"PALT" in pal
     i = pal.index(b"PALT")
@@ -28,9 +30,9 @@ for v in r["variants"]:
     assert gsk[:4] == b"GSK1" and struct.unpack(">H", gsk[4:6])[0] > 0
     assert "%s/GadgetSkin.gsk" % v in "\n".join(r["report"])
 assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "Drawer.mim"))
-assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "FlatPapillon", "InputTXT.png"))
-ic = [f for f in os.listdir(os.path.join(OUT, "Icons"))]
+assert os.path.isfile(os.path.join(OUT, "MUI", "Images", "frames", "FlatPapillon", "InputTXT.png"))   # MUI:Images/frames/<V>/
+ic = [f for _, _, fs in os.walk(os.path.join(OUT, "Icons")) for f in fs]   # icons keep their folders
 assert len(ic) > 100, len(ic)
-d = open(os.path.join(OUT, "Icons", "def_drawer.info"), "rb").read()
+d = open(os.path.join(OUT, "Icons", "Prefs", "Env-Archive", "sys", "def_drawer.info"), "rb").read()
 assert d[:2] == b"\xe3\x10" and b"FORM" in d and b"ICON" in d and d[78 - 4 - 0:78] is not None
 print("test_morphos2prefs: ok, %d icons, report:\n%s" % (len(ic), "\n".join(r["report"])))
