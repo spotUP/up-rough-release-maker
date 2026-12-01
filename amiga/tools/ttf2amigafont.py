@@ -61,7 +61,8 @@ def build(ttf, ysize):
     struct.pack_into(">HHL", d, 14, 0x0F80, 1, 0)               # dfh_FileID, Revision, Segment
     d[22:22 + len(name)] = name
     struct.pack_into(">L", d, 64, 26)                           # tf_Message ln_Name -> dfh_Name
-    struct.pack_into(">HBBHHHH", d, 74, ysize, 0, FLAGS & 0xFF, max(spaces), base, 0, 0)
+    assert 0 < base < ysize, (base, ysize)                      # tf_Baseline must lie inside the glyph rows
+    struct.pack_into(">HBBHHHH", d, 74, ysize, 0, FLAGS & 0xFF, max(spaces), base, 1, 0)  # BoldSmear 1 as in Topaz
     struct.pack_into(">BBLHLLL", d, 86, LO, HI, o_data, mod, o_loc, o_sp, o_kern)
     body = bytes([0x70, 0x00, 0x4E, 0x75]) + bytes(d) + bits + loc + space + kern
     body += bytes(-len(body) % 4)
@@ -103,6 +104,10 @@ if __name__ == "__main__":
         assert (ys, lo, hi) == (s, LO, HI), (ys, lo, hi)
         assert sp[ord("i") - LO] < sp[ord("m") - LO] and sp[ord(" ") - LO] > 0
         assert any(any(r) for r in rows) and mod % 2 == 0
-        fc += ("%s/%d" % (name, s)).encode().ljust(254, b"\0") + struct.pack(">HBB", s, 0, FLAGS)
+        # relocated pointers: ln_Name, tf ln_Name, CharData, CharLoc, CharSpace, CharKern, with the hunk's RELOC32 listing exactly those
+        rl = struct.unpack_from(">%dL" % 6, data, data.rfind(struct.pack(">L", 0x3EC)) + 12)
+        assert rl == (14, 68, 92, 98, 102, 106) and struct.unpack_from(">H", code := data[32:], 4 + 14)[0] == 0x0F80
+        fc += ("%s/%d" % (name, s)).encode().ljust(256, b"\0") + struct.pack(">HBB", s, 0, FLAGS)  # fc_FileName[MAXFONTPATH=256]
+    assert len(fc) == 4 + 260 * len(sizes), len(fc)  # FontContentsHeader 4 + FontContents (256+2+1+1) each
     open(os.path.join(out, name + ".font"), "wb").write(fc)
     print("ok", name, sizes)
