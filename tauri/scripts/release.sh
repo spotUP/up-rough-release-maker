@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Builds the three release zips on ~/Desktop: universal macOS app locally,
-# Windows exe and Linux AppImage from the latest green "Tauri build" run on tauri-ci.
+# Windows exe and Linux AppImage from the latest green "Tauri build" run on main.
+# The CI build must cover every app change in local HEAD, else the script stops:
+# start one with `gh workflow run "Tauri build" -R spotUP/up-rough-release-maker --ref main`.
+# CI is free only while the repo stays public (a private repo stops at 0 steps on billing).
 # --private: the same three zips with app/private-profiles (keys): bundled in the
 # macOS app, a private-profiles/ folder beside the CI exe and AppImage (profiles.rs
 # seeds from there). Keys never go to public CI.
@@ -9,7 +12,7 @@ set -euo pipefail
 PRIVATE=0
 [ "${1:-}" = "--private" ] && PRIVATE=1
 
-REPO=spotUP/makerelease
+REPO=spotUP/up-rough-release-maker
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${RELEASE_OUT:-$HOME/Desktop}
 STAGE=$(mktemp -d)
@@ -18,10 +21,15 @@ trap 'rm -rf "$STAGE"' EXIT
 cd "$ROOT"
 NOTES=app/install-notes
 [ "$PRIVATE" = 1 ] && node tauri/scripts/check-private-profiles.mjs
-read -r RUN SHA < <(gh run list -R "$REPO" -b tauri-ci -w "Tauri build" -s success -L 1 --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
-[ -n "${RUN:-}" ] || { echo "no successful Tauri build run on tauri-ci" >&2; exit 1; }
+read -r RUN SHA < <(gh run list -R "$REPO" -b main -w "Tauri build" -s success -L 1 --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
+[ -n "${RUN:-}" ] || { echo "no successful Tauri build run on main" >&2; exit 1; }
 echo "CI run $RUN, commit $SHA"
-[ "$SHA" = "$(git rev-parse HEAD)" ] || echo "WARNING: CI commit differs from local HEAD $(git rev-parse HEAD)" >&2
+# Same path filter as .github/workflows/tauri.yml: a stale CI build would ship old Windows/Linux apps.
+git diff --quiet "$SHA" HEAD -- tauri app/src 'app/package*.json' .github/workflows/tauri.yml || {
+  echo "CI build $SHA lacks app changes in HEAD $(git rev-parse --short HEAD). Push, then run:" >&2
+  echo "  gh workflow run \"Tauri build\" -R $REPO --ref main   # wait for green, rerun this script" >&2
+  exit 1
+}
 
 # Windows + Linux from CI
 gh run download "$RUN" -R "$REPO" -n release-dropper-tauri-Windows-exe -D "$STAGE/dl-win"

@@ -25,6 +25,14 @@ renderer and shared TypeScript it loads.
 | Test (CI) | `cd app && npm test` (`vitest run`, suites under `test/unit/**/*.spec.ts`); `nice -n 19 cargo test --manifest-path tauri/src-tauri/Cargo.toml` |
 | One test file | `cd app && npx vitest run test/unit/<name>.spec.ts` |
 | Stop / cleanup | quit the app window (or Ctrl-C the `tauri dev` terminal) |
+| Release zips ("make releases") | `bash tauri/scripts/release.sh` (`--private` adds `app/private-profiles`); three zips on `~/Desktop` |
+| Release CI build | `gh workflow run "Tauri build" -R spotUP/up-rough-release-maker --ref main`, wait for green, then run the release row |
+
+Release build notes (2026-12-02, after a stale release nearly shipped):
+- `release.sh` builds macOS locally and downloads Windows and Linux from the newest green "Tauri build" run on `main` of `spotUP/up-rough-release-maker`. It stops when that run lacks app changes in local HEAD; push and start the CI build row above.
+- The repo must stay PUBLIC. As a private repo its Actions jobs stopped at 0 steps ("recent account payments have failed or your spending limit needs to be increased") from 2026-11-25 to 2026-12-02. Every job failing in about 2 seconds with no steps means billing, not code: read the job annotation (`gh api repos/<repo>/check-runs/<job id>/annotations`).
+- Keys never go to CI: private profiles live in git-ignored `app/private-profiles/` and are added only by `release.sh --private` locally. Run `gitleaks git .` before any visibility change.
+- The old `tauri-ci` branch is gone; the workflow builds on push to `main` (paths `tauri/**`, `app/src/**`, `app/package*.json`) or on `workflow_dispatch`.
 
 Validation before push: `cd app && npm run typecheck && npm test`, plus `cargo test` (row above) when `tauri/src-tauri/` changed.
 
