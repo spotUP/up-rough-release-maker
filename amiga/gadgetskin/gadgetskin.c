@@ -438,6 +438,11 @@ static struct IClass *find_sysiclass(void)
 static struct Screen *pen_scr;
 static UWORD old_pens[NUMDRIPENS];
 static LONG new_pens[NUMDRIPENS]; /* -1: untouched */
+/* allocation order when the palette has few free pens: screen bar and title bar first; the
+   first NPAIRS*2 are background/text pairs */
+static const UBYTE pen_order[] = { BARBLOCKPEN, BARDETAILPEN, FILLPEN, FILLTEXTPEN, BACKGROUNDPEN, TEXTPEN,
+                                   SHINEPEN, SHADOWPEN, BARTRIMPEN };
+#define NPAIRS 3
 
 static void refresh_frames(struct Screen *s)
 {
@@ -448,38 +453,60 @@ static void refresh_frames(struct Screen *s)
     for (w = s->FirstWindow; w; w = w->NextWindow)
         RefreshWindowFrame(w);
     Permit();
+    /* the screen bar is drawn by Intuition only on a title change: re-set the active window's
+       screen title (same text) so BARBLOCK/BARDETAIL show at once */
+    w = IntuitionBase->ActiveWindow;
+    if (w && w->WScreen == s)
+        SetWindowTitles(w, (UBYTE *)~0, w->ScreenTitle ? w->ScreenTitle : s->DefaultTitle);
 }
 
-/* Sets the skin's frame pens on the default public screen (kept locked until restore). */
-static void apply_pens(void)
+/* Sets the skin's frame pens on the default public screen (kept locked until restore);
+   returns a bit per DrawInfo pen index set. */
+static LONG apply_pens(void)
 {
     struct DrawInfo *dri;
-    UWORD i;
+    UWORD i, j;
+    LONG set = 0; /* bit per DrawInfo pen index set */
 
     for (i = 0; i < NUMDRIPENS; i++)
         new_pens[i] = -1;
     if (!nframe_pens || !(pen_scr = LockPubScreen(NULL)))
-        return;
+        return 0;
     if (!(dri = GetScreenDrawInfo(pen_scr))) {
         UnlockPubScreen(NULL, pen_scr);
         pen_scr = NULL;
-        return;
+        return 0;
     }
-    for (i = 0; i < nframe_pens; i++) {
-        const UBYTE *e = frame_pens + i * 4;
-        LONG pen;
-        if (e[0] >= dri->dri_NumPens || e[0] >= NUMDRIPENS || new_pens[e[0]] != -1)
+    for (j = 0; j < sizeof pen_order; j++)
+        for (i = 0; i < nframe_pens; i++) {
+            const UBYTE *e = frame_pens + i * 4;
+            if (e[0] != pen_order[j] || e[0] >= dri->dri_NumPens || new_pens[e[0]] != -1)
+                continue;
+            /* FailIfBad: a full palette must not give a wrong nearest colour (purple title text);
+               -2 = asked for but not obtained, the slot keeps the theme pen */
+            new_pens[e[0]] = ObtainBestPen(pen_scr->ViewPort.ColorMap, c32(e[1]), c32(e[2]), c32(e[3]),
+                                           OBP_Precision, PRECISION_EXACT, OBP_FailIfBad, TRUE, TAG_END);
+            if (new_pens[e[0]] == -1)
+                new_pens[e[0]] = -2;
+        }
+    /* text and its background change together, or a skin fill under a theme text pen can be unreadable */
+    for (i = 0; i < NPAIRS * 2; i += 2) {
+        UBYTE a = pen_order[i], b = pen_order[i + 1];
+        if (new_pens[a] == -2 && new_pens[b] >= 0) { ReleasePen(pen_scr->ViewPort.ColorMap, new_pens[b]); new_pens[b] = -2; }
+        if (new_pens[b] == -2 && new_pens[a] >= 0) { ReleasePen(pen_scr->ViewPort.ColorMap, new_pens[a]); new_pens[a] = -2; }
+    }
+    for (i = 0; i < NUMDRIPENS; i++) {
+        if (new_pens[i] < 0) {
+            new_pens[i] = -1;
             continue;
-        pen = ObtainBestPen(pen_scr->ViewPort.ColorMap, c32(e[1]), c32(e[2]), c32(e[3]),
-                            OBP_Precision, PRECISION_EXACT, TAG_END);
-        if (pen == -1)
-            continue;
-        old_pens[e[0]] = dri->dri_Pens[e[0]];
-        new_pens[e[0]] = pen;
-        dri->dri_Pens[e[0]] = (UWORD)pen; /* the screen's own DrawInfo: Intuition reads these pens */
+        }
+        set |= 1L << i;
+        old_pens[i] = dri->dri_Pens[i];
+        dri->dri_Pens[i] = (UWORD)new_pens[i]; /* the screen's own DrawInfo: Intuition reads these pens */
     }
     FreeScreenDrawInfo(pen_scr, dri);
     refresh_frames(pen_scr);
+    return set;
 }
 
 static void restore_pens(void)
@@ -552,9 +579,9 @@ int main(void)
     orig_entry = sysi_class->cl_Dispatcher.h_Entry;
     sysi_class->cl_Dispatcher.h_Entry = (HOOKFUNC)(APTR)skin_dispatch;
     Permit();
-    apply_pens();
-    Printf((STRPTR)"GadgetSkin: %ld gadget images, %ld frame pens from %s; CTRL-C removes\n", (LONG)nart,
-           (LONG)nframe_pens, (ULONG)path);
+    Printf((STRPTR)"GadgetSkin: %ld gadget images, frame pens set 0x%lx (DrawInfo index bits, %ld in skin) from %s; CTRL-C removes\n", (LONG)nart,
+           apply_pens(), (LONG)nframe_pens, (ULONG)path);
+    Flush(Output()); /* buffered Printf would stay unseen: we wait for CTRL-C below */
 
     for (;;) {
         Wait(SIGBREAKF_CTRL_C);
