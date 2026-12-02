@@ -255,9 +255,11 @@ static struct Screen *screen_of(struct RastPort *rp)
 
 /* Skin art goes to MUI windows only (owner 2026-12-02); Shell, Workbench, GadTools, ReAction keep stock
    gadgets. The image objects are shared per screen, so this is decided per draw from the RastPort.
-   MUI (OpenMUI window.c, MUI 3.8 alike) sets win->UserData to its Window.mui object. Other programs put
+   OpenMUI (window.c) sets win->UserData to its Window.mui object. Other programs put
    anything in UserData, so every pointer is checked (non-NULL, even, TypeOfMem) before it is read, and
    the object's class chain is matched by cl_ID "Window.mui" (MUI builds its classes with MakeClass(id)).
+   shortcut: stock MUI 3.8 (muimaster 19.35) leaves UserData NULL (rig probe 2026-12-02), so its windows
+   keep stock gadgets; OpenMUI is the installed MUI. Find another MUI 3.8 marker if 3.8 must be skinned.
    By name rather than MUI_GetClass(): no muimaster.library open from a dispatcher running on any task
    under layer locks, no 1 s lag for the first MUI app started after us, nothing pinned in memory. */
 static BOOL ram_ptr(const void *p) { return p && !((ULONG)p & 1) && TypeOfMem((APTR)p); }
