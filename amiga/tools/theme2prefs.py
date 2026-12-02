@@ -3,6 +3,7 @@
 stock MUI classes of every application take the UP-MCC colours with no source
 change. usage: theme2prefs.py Dark.theme > Dark.prefs
        theme2prefs.py --theme "Up Rough Dark" Dark.theme out.prefs   (OpenMUI theme file: colours + pens, frames, fonts, spacing)
+       theme2prefs.py --global NAME Dark.theme out.prefs             (global.prefs as the OpenMUI preferences write it with theme NAME picked and no settings of the user's own: the theme's records + MUICFG_Theme)
        theme2prefs.py --check out.prefs                              (parse back, assert the theme ids are present)
 shortcut: colours only (backgrounds, string gadget, focus ring); frame, shine/shadow
 and text pens stay the screen's, upgrade with a muimaster patch when frames must match."""
@@ -23,7 +24,10 @@ def chunk(cid, body):
     return cid + struct.pack(">L", len(body)) + body + b"\0" * (len(body) & 1)
 
 
-# Theme-file ids. 0x514 (MUICFG_Frame_OutlineColor, PR creep-ltx/openmui#3) and 0x517 (MUICFG_Background_Hover) are pending upstream PRs, not in OpenMUI yet.
+# MUICFG_Theme (OpenMUI's own id, configdata.h): the theme's name in global.prefs; the preferences program lays
+# ENVARC:OpenMUI/Themes/<name>.prefs under the user's settings (creep-ltx/openmui 8bc63e57, workbench/prefs/Zune/themes.c).
+THEME_ID = 0x516
+# Theme-file ids: 0x514 MUICFG_Frame_OutlineColor, 0x517 MUICFG_Background_Hover (OpenMUI configdata.h).
 OUTLINE, HOVER = 0x514, 0x517
 # MPEN_* order 0x50c-0x513: shine, halfshine, background, halfshadow, shadow, text, fill, mark
 MPEN = ["surface_hover", "surface_raised", "background", "divider", "frame", "text", "accent", "accent_text"]
@@ -103,6 +107,12 @@ def parse(data):
     return ids
 
 
+def parse_muic(data):
+    """The raw MUIC records of a FORM PREF made by form()."""
+    i = data.index(b"MUIC")
+    return data[i + 8:i + 8 + struct.unpack(">L", data[i + 4:i + 8])[0]]
+
+
 def check(data):
     ids = parse(data)
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
@@ -117,6 +127,13 @@ if __name__ == "__main__" and sys.argv[1] == "--theme":   # --theme NAME theme-f
     check(data)
     open(sys.argv[4], "wb").write(data)
     print("theme2prefs: %s -> %s, Inter.font sizes %s" % (sys.argv[2], sys.argv[4], sorted(set(FONTS.values()))), file=sys.stderr)
+elif __name__ == "__main__" and sys.argv[1] == "--global":   # --global NAME theme-file out
+    body = prefs(open(sys.argv[3]).read(), extra=True)
+    data = form(parse_muic(body) + rec_str(THEME_ID, sys.argv[2]))
+    ids = check(data)
+    assert ids[THEME_ID] == sys.argv[2].encode() + b"\0"
+    open(sys.argv[4], "wb").write(data)
+    print("theme2prefs: %s -> %s (MUICFG_Theme %s)" % (sys.argv[3], sys.argv[4], sys.argv[2]), file=sys.stderr)
 elif __name__ == "__main__" and sys.argv[1] == "--check":
     check(open(sys.argv[2], "rb").read())
     print("theme2prefs: %s ok" % sys.argv[2], file=sys.stderr)
