@@ -10,7 +10,15 @@ OUT = "/private/tmp/claude-501/-Users-spot-Code-UpRough-makerelease/0ecee339-52b
 assert morphos2prefs.button_padding(b":02264:V/Button.png\0") == b":06664:V/Button.png\0"
 assert morphos2prefs.button_padding(b":0BBD7:x.png\xa7VIS=0\0") == b":0DDD7:x.png\xa7VIS=0\0"
 assert morphos2prefs.button_padding(b"202211\0") == b"202211\0"   # plain frame spec untouched
+prefs = lambda d: theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in d.items()))
+fp = prefs({0x1e: b"Nunito Sans/20\0", 0x20: b"Nunito Sans/18\0", 0x22: b"Nunito Sans Light/22/c0094d6\0", 0x114: b"Nunito Sans Light/+10\0"})
+ids = theme2prefs.parse(morphos2prefs.scale_fonts(fp, 256)[0])   # factor 8/18: smallest size -> MIN_FONT, the rest keep the ratio
+assert (ids[0x20], ids[0x1e], ids[0x22], ids[0x114]) == (b"Nunito Sans/8\0", b"Nunito Sans/9\0", b"Nunito Sans Light/10/c0094d6\0", b"Nunito Sans Light/+10\0"), ids
+assert morphos2prefs.scale_fonts(fp, 1080)[0] == fp   # the skin's own screen height: sizes unchanged
+sb = prefs({0x80: b"Verdana/16/cb3f3f3\0", 0x88: b"Verdana/15/g/cb7ffff/C234d4d\0"})
+assert morphos2prefs.scale_fonts(sb, 512)[1] == {"Inter/9/cb3f3f3", "Inter/8/g/cb7ffff/C234d4d"}   # Verdana is not free: Inter
 r = morphos2prefs.convert(SKIN, OUT)
+assert max(max(z) for z in r["fonts"].values()) <= 11 and 9 in r["fonts"]["Nunito Sans"], r["fonts"]   # 256 rows: 8..11 px
 assert r["variants"] == ["FlatPapillon", "FlatPapillon_BLK"], r["variants"]
 for v in r["variants"]:
     data = open(os.path.join(OUT, v, "mui.prefs"), "rb").read()
@@ -24,6 +32,7 @@ for v in r["variants"]:
     assert a(12, 12) == 0 and a(2, 12) == a(3, 12) == 255 and a(4, 12) == 0 and a(2, 2) == 0   # outline at x 2..3, round corner
     assert raw[(12 * 72 + 48 + 12) * 4] == 0 and raw[(12 * 72 + 48 + 3) * 4] == 255   # mask: content from 4 px
     assert ids[0x513] == b"s8\0", ids.get(0x513)   # MUICFG_Pen_Mark: skin accent, not OpenMUI's default salmon rffa997
+    assert ids[0x1e] == b"Nunito Sans/9\0" and ids[0x23] == b"Nunito Sans Light/11/c0094d6\0", (ids[0x1e], ids[0x23])   # scaled to 256 rows
     blob = b"\n".join(ids.values())
     assert b"SYS:Prefs" not in blob, "unmapped absolute path"
     assert b"5:MUI:Images/%s/%s_Gauge.png" % (v.encode(), v.encode()) in blob

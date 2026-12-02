@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """MorphOS skin folder -> OS 3.x settings for OpenMUI and Workbench (host side; the user runs it on their own download,
 converted third-party assets are never committed or bundled).
-usage: morphos2prefs.py SKIN_DIR OUT_DIR [--install-path MUI:Images] [--wallpaper 1024x768]
+usage: morphos2prefs.py SKIN_DIR OUT_DIR [--install-path MUI:Images] [--wallpaper 1024x768] [--screen-height 256]
 SKIN_DIR holds SYS/ (or is SYS). Output, per skin variant V (a SYS/Prefs/Skins/V with a SkinConfig):
   OUT/V/mui.prefs        OpenMUI prefs, absolute SYS:Prefs/Skins/V/ paths remapped to <install-path>/V/ ; MUI 4 syntax passes through
   OUT/V/palette.prefs    ENVARC:Sys/palette.prefs from the SkinConfig pens
 shared: OUT/MUI/Images/<V>/ (.mim brushes, background PNGs) and OUT/MUI/Images/frames/<V>/ (MUI 4 picture frame PNGs); copy to MUI:Images, OUT/Fonts/ (bitmap fonts, needs
-Pillow), OUT/Icons/*.info (GlowIcons from the SVG/PNG icons; SVG needs rsvg-convert, PNG needs magick), OUT/Backdrop/ (wallpaper).
+Pillow; sizes scaled to --screen-height, see scale_fonts), OUT/Icons/*.info (GlowIcons from the SVG/PNG icons; SVG needs rsvg-convert, PNG needs magick), OUT/Backdrop/ (wallpaper).
 Skipped: pointers, Ambient.prefs, Advanced.conf, sounds, window/menu art. OUT/REPORT.txt lists what was skipped or missing.
   OUT/V/GadgetSkin.gsk   GSK1 window gadget art (gadgetskin_pack.pack_skin), install as ENVARC:Sys/GadgetSkin.gsk
 shortcut: the 8-colour pen slots follow first use (4-colour pens above slot 3 become pen 1); the wallpaper JPEG is copied as is (needs jpeg.datatype), no WBPattern prefs. Upgrade after a rig check."""
@@ -15,7 +15,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mkicon, theme2prefs, gadgetskin_pack
 
 PENS = ["DETAIL", "BLOCK", "TEXT", "SHINE", "SHADOW", "FILL", "FILLTEXT", "BACKGROUND", "HIGHLIGHTTEXT", "BARDETAIL", "BARBLOCK", "BARTRIM"]
-FONT = re.compile(r"^([A-Za-z][^/:\x00]*)/(\d+)(/c[0-9a-fA-F]{6})?$")   # "Nunito Sans Light/22/c0094d6"; "/+10" relative sizes do not match
+FONT = re.compile(r"^([A-Za-z][^/:\x00]*)/(\d+)((?:/[^/\x00]+)*)$")   # "Nunito Sans Light/22/c0094d6", "Verdana/15/g/cb7ffff"; "/+10" relative sizes do not match
+REF_HEIGHT, MIN_FONT = 1080, 8   # MorphOS skins size their fonts for ~1080-line screens; 8 = topaz, the smallest readable size
+FONT_MAP = {"Verdana": "Inter"}   # Verdana is not free, never shipped: Inter (OFL) is the free humanist sans UP-MCC installs in FONTS:
 ICON_TYPE = [("trash", 5), ("disk", 1), ("drawer", 2)]                   # first name match wins, else project
 ICON_SIZE = 48
 
@@ -142,6 +144,25 @@ def remap_prefs(data, variant, install, renames={}, flat=()):
     return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), refs, fonts
 
 
+def scale_fonts(data, height):
+    """(prefs bytes, font specs) with every absolute font size scaled from the skin's REF_HEIGHT-line screen to one `height`
+    rows high. The smallest size never drops under MIN_FONT, and the others keep their ratio to it: on 256 or 512 rows
+    Nunito 18/20/22/24 become 8/9/10/11, not all 8 (a 20 px font makes MUI's window fitting fall back to helvetica 9 or
+    topaz 8 on 256 rows). Families in FONT_MAP are renamed; colour and style modifiers stay."""
+    ids = theme2prefs.parse(data)
+    m = {k: FONT.match(v.rstrip(b"\0").decode("latin-1")) for k, v in ids.items()}
+    m = {k: x for k, x in m.items() if x}
+    if not m:
+        return data, set()
+    f = max(height / REF_HEIGHT, MIN_FONT / min(int(x.group(2)) for x in m.values()))
+    specs = set()
+    for k, x in m.items():
+        s = "%s/%d%s" % (FONT_MAP.get(x.group(1), x.group(1)), max(MIN_FONT, round(int(x.group(2)) * f)), x.group(3))
+        ids[k] = s.encode("latin-1") + b"\0"
+        specs.add(s)
+    return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), specs
+
+
 def icon_type(name):
     return next((t for key, t in ICON_TYPE if key in name.lower()), 4)
 
@@ -153,7 +174,7 @@ def find_ttf(ttfdir, family):
             return os.path.join(ttfdir, f)
 
 
-def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
+def convert(skin, out, install="MUI:Images", wallpaper="1024x768", screen_height=256):
     # the archive's outer dir holds the real skin dir (FlatPapillon-Skin-1.4/FlatPapillon-Skin-1.4/SYS/Prefs/Skins): take the shallowest match
     hits = sorted((d for d, _, _ in os.walk(skin) if os.path.isdir(os.path.join(d, "Prefs", "Skins"))), key=lambda d: d.count(os.sep))
     if not hits:
@@ -177,6 +198,7 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
     for v in variants:
         os.makedirs(os.path.join(out, v), exist_ok=True)
         prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install, renames, flat)
+        prefs, f = scale_fonts(prefs, screen_height)
         fonts |= f
         open(os.path.join(out, v, "mui.prefs"), "wb").write(prefs)
         open(os.path.join(out, v, "palette.prefs"), "wb").write(palette_prefs(*skin_config(os.path.join(skins, v, "SkinConfig"))))
@@ -193,7 +215,9 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
     have_pil = importlib.util.find_spec("PIL") is not None
     for fam, sizes in sorted(need.items()):
         ttf = find_ttf(os.path.join(sysdir, "Fonts", "_ttf"), fam)
-        if not ttf:
+        if fam in FONT_MAP.values() and not ttf:
+            report.append("font %s %s replaces a non-free skin font; installed by UP-MCC (FONTS:%s.font, diskfont scales other sizes)" % (fam, sorted(sizes), fam))
+        elif not ttf:
             report.append("font not in the skin (no TTF): %s %s" % (fam, sorted(sizes)))
         elif not have_pil:
             report.append("font skipped, Pillow missing (run in a venv with Pillow): %s %s" % (fam, sorted(sizes)))
@@ -240,7 +264,8 @@ if __name__ == "__main__":
     ap.add_argument("out")
     ap.add_argument("--install-path", default="MUI:Images")
     ap.add_argument("--wallpaper", default="1024x768")
+    ap.add_argument("--screen-height", type=int, default=256, help="rows of the target screen; font sizes scale to it (default PAL 256)")
     a = ap.parse_args()
-    r = convert(a.skin, a.out, a.install_path, a.wallpaper)
+    r = convert(a.skin, a.out, a.install_path, a.wallpaper, a.screen_height)
     print("morphos2prefs: variants %s, %d icons, fonts %s" % (r["variants"], r["icons"], {k: sorted(v) for k, v in r["fonts"].items()}), file=sys.stderr)
     print("\n".join(r["report"]), file=sys.stderr)
