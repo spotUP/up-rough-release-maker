@@ -1,0 +1,39 @@
+; Install-Up-Rough-Theme: Installer script of the Up Rough OpenMUI themes (Release Dropper archive).
+; It copies the theme files "Up Rough Dark" and "Up Rough Light" to ENVARC:OpenMUI/Themes, where the OpenMUI preferences
+; (System page, Theme) list them, and then asks whether to enable Up Rough Dark now. It never overwrites a global.prefs of
+; the user's own: an Installer script cannot merge preference records, so with one present it only says where to pick the
+; theme. Without one it writes the global.prefs the OpenMUI preferences would write when Up Rough Dark is picked and saved
+; (the theme's settings plus its name, MUICFG_Theme; made by theme2prefs.py --global).
+(set @default-dest "ENVARC:OpenMUI")
+(set #src (pathonly @icon))
+
+(welcome "This installs the Up Rough themes for OpenMUI: Up Rough Dark and Up Rough Light. Install UP-MCC first (it copies the Inter font the themes use).")
+
+(makedir "ENVARC:OpenMUI")
+(makedir "ENVARC:OpenMUI/Themes")
+(copyfiles
+  (prompt "Copying the Up Rough themes to ENVARC:OpenMUI/Themes")
+  (help "Up Rough Dark.prefs and Up Rough Light.prefs. The OpenMUI preferences list them on the System page, under Theme.")
+  (source (tackon #src "Themes"))
+  (dest "ENVARC:OpenMUI/Themes")
+  (pattern "#?.prefs")
+  (nogauge)
+)
+
+(if (askbool
+      (prompt "Enable the Up Rough theme now?")
+      (help "Yes: OpenMUI programs use Up Rough Dark from their next start (or at once where they reload their settings). "
+            "No: your OpenMUI preferences stay as they are; pick Up Rough Dark or Up Rough Light later in the OpenMUI preferences, System page, Theme.")
+      (default 1))
+  (if (OR (= 1 (exists "ENVARC:OpenMUI/global.prefs" (noreq))) (= 1 (exists "ENV:OpenMUI/global.prefs" (noreq))))
+    (message "You have OpenMUI settings of your own, which this installer does not change.\n\n"
+             "To enable the theme: open the OpenMUI preferences, go to the System page, choose Up Rough Dark (or Up Rough Light) as Theme and press Save.")
+    (
+      (makedir "ENV:OpenMUI")
+      (copyfiles (source (tackon #src "global/Up Rough Dark.prefs")) (dest "ENVARC:OpenMUI") (newname "global.prefs") (nogauge))
+      (copyfiles (source (tackon #src "global/Up Rough Dark.prefs")) (dest "ENV:OpenMUI") (newname "global.prefs") (nogauge))
+    )
+  )
+)
+
+(exit "The Up Rough themes are installed." (quiet))

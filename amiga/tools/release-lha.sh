@@ -47,12 +47,14 @@ mkdir -p "$D/groups"
 cp "$B/packer-cli" "$D/ReleaseDropper"
 python3 "$A/tools/mkicon.py" "$ROOT/tauri/src-tauri/icons/icon.svg" "$D/ReleaseDropper.info" --stack 49152
 cp -R "$U/dist/UP-MCC" "$D/UP-MCC"
-# OpenMUI global.prefs per theme (colours only), installed by Install-UP-MCC; never palette.prefs
-mkdir -p "$D/UP-MCC/Themes/OpenMUI"
-for t in Dark Light; do python3 "$A/tools/theme2prefs.py" "$D/UP-MCC/Themes/$t.theme" > "$D/UP-MCC/Themes/OpenMUI/$t.prefs" || exit 1; done
-# OpenMUI theme files "Up Rough Dark/Light" (installed to ENVARC:OpenMUI/Themes and ENV:OpenMUI/Themes)
-mkdir -p "$D/UP-MCC/Themes/OpenMUI/Themes"
-for t in Dark Light; do python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$D/UP-MCC/Themes/$t.theme" "$D/UP-MCC/Themes/OpenMUI/Themes/Up Rough $t.prefs" || exit 1; done
+# Up Rough OpenMUI themes, with their own installer: theme files for ENVARC:OpenMUI/Themes (the OpenMUI preferences lay
+# the picked one under the global settings, creep-ltx/openmui 8bc63e57) and the global.prefs the preferences write for
+# "Up Rough Dark" with no settings of the user's own (used only when there are none). Never a full-colour global.prefs.
+R="$D/UpRoughTheme"
+mkdir -p "$R/Themes" "$R/global"
+for t in Dark Light; do python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$D/UP-MCC/Themes/$t.theme" "$R/Themes/Up Rough $t.prefs" || exit 1; done
+python3 "$A/tools/theme2prefs.py" --global "Up Rough Dark" "$D/UP-MCC/Themes/Dark.theme" "$R/global/Up Rough Dark.prefs" || exit 1
+cp "$A/tools/Install-Up-Rough-Theme" "$R/"
 cp "$A/README.md" "$D/README"
 OM=$(mktemp -d "$STAGE/om.XXXXXX")
 (cd "$OM" && lha -xq "$OPENMUI_LHA")
@@ -114,19 +116,19 @@ Up Rough Release Dropper - Amiga
       BetterString LGPL; licences in OpenMUI/LICENSE and OpenMUI/Docs).
    b) Then run UP-MCC/Install-UP-MCC with Installer: it copies the UP-
       classes to MUI:Libs/mui, up-mcc.library, the Inter fonts (TrueType and bitmap) and the
-      themes. It also makes the Dark look the default for every
-      OpenMUI program: ENVARC:OpenMUI/global.prefs is backed up once as
-      global.prefs.before-up, then replaced by
-      UP-MCC/Themes/OpenMUI/Dark.prefs (copy Light.prefs to ENV: and
-      ENVARC:OpenMUI/global.prefs for the light look, or the backup
-      to restore your own; programs started afterwards use it).
+      themes. It leaves your OpenMUI preferences alone.
       It also offers GadgetSkin (window gadget art): C:GadgetSkin
       and a start icon in SYS:WBStartup. It stays idle until a skin
       is saved as ENVARC:Sys/GadgetSkin.gsk (none ships; make one
       with UP-MCC/GadgetSkin/gadgetskin_pack.py on a computer).
       Workbench colours (palette.prefs, PublicScreens.iff, screen
-      pens) are never touched. MUI 3.8 ignores these colours and
-      shows the Light look.
+      pens) are never touched.
+   c) Then run UpRoughTheme/Install-Up-Rough-Theme with Installer: it
+      copies the OpenMUI themes Up Rough Dark and Up Rough Light to
+      ENVARC:OpenMUI/Themes and asks whether to enable the theme now.
+      Yes, with no OpenMUI settings of your own: Up Rough Dark becomes
+      the look. With settings of your own (or later): open the OpenMUI
+      preferences, System page, choose the Theme, press Save or Use.
 
 3. START
 
