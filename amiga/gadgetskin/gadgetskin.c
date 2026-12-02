@@ -418,7 +418,14 @@ static struct BitMap *render(struct Art *a, UWORD frame, WORD w, WORD h, struct 
 }
 
 /* Returns TRUE when drawn; FALSE means the caller falls back to the original. */
-static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
+static ULONG call_orig(struct IClass *cl, Object *o, Msg msg);
+
+/*
+ * V40 border and title bar images draw the window's frame lines in their own outer pixel ring
+ * (right border column edges, title bar bottom row), so the stock image is drawn first and the art
+ * fills only the box inset by 1 pixel; art over the whole box erased the window borders.
+ */
+static BOOL draw_art(struct IClass *cl, Object *o, struct impDraw *m, struct Art *a)
 {
     struct Image *im = (struct Image *)o;
     struct RastPort *rp = m->imp_RPort;
@@ -433,7 +440,7 @@ static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
         w = m->imp_Dimensions.Width;
         h = m->imp_Dimensions.Height;
     }
-    if (!rp || !rp->BitMap || w <= 0 || h <= 0 || !(scr = screen_of(rp)))
+    if (!rp || !rp->BitMap || w <= 2 || h <= 2 || !(scr = screen_of(rp)))
         return FALSE;
     frame = frame_for(m->imp_State, a->frames);
 
@@ -445,7 +452,7 @@ static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
             break;
         }
     if (!c) {
-        struct BitMap *bm = render(a, frame, w, h, scr, rp->BitMap);
+        struct BitMap *bm = render(a, frame, w - 2, h - 2, scr, rp->BitMap);
         if (bm) {
             c = &cache[cache_next];
             cache_next = (cache_next + 1) % NCACHE;
@@ -454,8 +461,10 @@ static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
             c->art = a; c->cm = scr->ViewPort.ColorMap; c->bm = bm; c->frame = frame; c->w = w; c->h = h;
         }
     }
-    if (c)
-        BltBitMapRastPort(c->bm, 0, 0, rp, x, y, w, h, 0xC0);
+    if (c) {
+        call_orig(cl, o, (Msg)m);
+        BltBitMapRastPort(c->bm, 0, 0, rp, x + 1, y + 1, w - 2, h - 2, 0xC0);
+    }
     ReleaseSemaphore(&art_sem);
     return c != NULL;
 }
@@ -497,7 +506,7 @@ static ULONG skin_dispatch(struct IClass *cl __asm("a0"), Object *o __asm("a2"),
     case IM_DRAWFRAME:
         if (!(a = obj_art(o)))
             a = art_from_gadgets(o);
-        if (a && draw_art(o, (struct impDraw *)msg, a))
+        if (a && draw_art(cl, o, (struct impDraw *)msg, a))
             rc = 0;
         else
             rc = call_orig(cl, o, msg);
