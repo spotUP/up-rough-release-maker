@@ -7,12 +7,16 @@ import morphos2prefs, theme2prefs
 
 SKIN = sys.argv[1] if len(sys.argv) > 1 else "/Users/spot/Downloads/FlatPapillon-Skin-1.4/FlatPapillon-Skin-1.4"
 OUT = "/private/tmp/claude-501/-Users-spot-Code-UpRough-makerelease/0ecee339-52b9-4b26-86ca-b3d3d8a095ff/scratchpad/fp-import"
+assert morphos2prefs.button_padding(b":02264:V/Button.png\0") == b":06664:V/Button.png\0"
+assert morphos2prefs.button_padding(b":0BBD7:x.png\xa7VIS=0\0") == b":0DDD7:x.png\xa7VIS=0\0"
+assert morphos2prefs.button_padding(b"202211\0") == b"202211\0"   # plain frame spec untouched
 r = morphos2prefs.convert(SKIN, OUT)
 assert r["variants"] == ["FlatPapillon", "FlatPapillon_BLK"], r["variants"]
 for v in r["variants"]:
     data = open(os.path.join(OUT, v, "mui.prefs"), "rb").read()
     ids = theme2prefs.parse(data)
     assert len(ids) > 150, len(ids)
+    assert ids[0x2b].startswith(b":0666"), ids[0x2b]   # button labels clear the outline (button_padding)
     assert ids[0x513] == b"s8\0", ids.get(0x513)   # MUICFG_Pen_Mark: skin accent, not OpenMUI's default salmon rffa997
     blob = b"\n".join(ids.values())
     assert b"SYS:Prefs" not in blob, "unmapped absolute path"

@@ -60,6 +60,18 @@ def short_name(f, variant, renames):
     return n
 
 
+def button_padding(spec):
+    """Text button picture frame (MUICFG_Frame_Button 0x2b, ":SLRTB:x.png"): left/right inner spacing raised to the
+    largest of L R T B. Content starts at the mask's white band plus L/R, and FlatPapillon's mask ends on the drawn
+    outline, so its L=R=2 put labels 2 px from the line inside 8 px round corners (owner fail 2026-12-02)."""
+    m = re.match(rb":([0-9a-fA-F])([0-9a-fA-F]{4}):", spec)
+    if not m:
+        return spec
+    l, r, t, b = (int(c, 16) for c in m.group(2).decode())
+    side = "%X" % max(l, r, t, b)
+    return b":%s%s%s%X%X:" % (m.group(1), side.encode(), side.encode(), t, b) + spec[m.end():]
+
+
 def remap_prefs(data, variant, install, renames={}):
     """(new prefs bytes, relative image paths still referenced, font specs). Only absolute SYS:Prefs/Skins/<v>/ paths
     and image names short_name shortened change."""
@@ -78,6 +90,8 @@ def remap_prefs(data, variant, install, renames={}):
     # MorphOS skins set no MUI mark pen (OpenMUI's 0x513): left empty, OpenMUI keeps MUI 3.9's salmon rffa997.
     # s8 = the screen's HIGHLIGHTTEXTPEN, which palette_prefs points at the skin's accent colour.
     ids.setdefault(0x513, b"s8\0")
+    if 0x2b in ids:
+        ids[0x2b] = button_padding(ids[0x2b])
     return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), refs, fonts
 
 
