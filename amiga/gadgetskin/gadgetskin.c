@@ -6,7 +6,8 @@
  *
  * Mechanism: swaps sysiclass's cl_Dispatcher.h_Entry. Our entry tracks
  * OM_NEW / OM_DISPOSE and handles IM_DRAW / IM_DRAWFRAME for objects whose
- * SYSIA_Which has art; everything else goes to the original dispatcher.
+ * SYSIA_Which has art and that draw into a MUI window; everything else goes to
+ * the original dispatcher.
  * Intuition V40 creates window gadget images once per screen and caches them
  * (ROM fe0c66, screen+438), so images of an already open screen never pass
  * OM_NEW; those are matched at draw time to the system gadget rendering them.
@@ -250,6 +251,34 @@ static struct Screen *screen_of(struct RastPort *rp)
             break;
     Permit();
     return s;
+}
+
+/* Skin art goes to MUI windows only (owner 2026-12-02); Shell, Workbench, GadTools, ReAction keep stock
+   gadgets. The image objects are shared per screen, so this is decided per draw from the RastPort.
+   MUI (OpenMUI window.c, MUI 3.8 alike) sets win->UserData to its Window.mui object. Other programs put
+   anything in UserData, so every pointer is checked (non-NULL, even, TypeOfMem) before it is read, and
+   the object's class chain is matched by cl_ID "Window.mui" (MUI builds its classes with MakeClass(id)).
+   By name rather than MUI_GetClass(): no muimaster.library open from a dispatcher running on any task
+   under layer locks, no 1 s lag for the first MUI app started after us, nothing pinned in memory. */
+static BOOL ram_ptr(const void *p) { return p && !((ULONG)p & 1) && TypeOfMem((APTR)p); }
+
+static BOOL mui_window(struct RastPort *rp)
+{
+    struct Window *w;
+    UBYTE *ud;
+    struct IClass *cl;
+    UWORD depth;
+
+    if (!rp || !rp->Layer || !(w = (struct Window *)rp->Layer->Window))
+        return FALSE;
+    ud = (UBYTE *)w->UserData;
+    if (!ram_ptr(ud) || !ram_ptr(ud - sizeof(struct _Object)))
+        return FALSE;
+    cl = OCLASS(ud);
+    for (depth = 0; depth < 16 && ram_ptr(cl); depth++, cl = cl->cl_Super)
+        if (ram_ptr(cl->cl_ID) && !strncmp((const char *)cl->cl_ID, "Window.mui", 11))
+            return TRUE;
+    return FALSE;
 }
 
 static UWORD frame_for(ULONG state, UBYTE frames)
@@ -579,9 +608,8 @@ static ULONG skin_dispatch(struct IClass *cl __asm("a0"), Object *o __asm("a2"),
         break;
     case IM_DRAW:
     case IM_DRAWFRAME:
-        if (!(a = obj_art(o)))
-            a = art_from_gadgets(o);
-        if (a && draw_art(cl, o, (struct impDraw *)msg, a))
+        if (mui_window(((struct impDraw *)msg)->imp_RPort) && ((a = obj_art(o)) || (a = art_from_gadgets(o))) &&
+            draw_art(cl, o, (struct impDraw *)msg, a))
             rc = 0;
         else
             rc = call_orig(cl, o, msg);

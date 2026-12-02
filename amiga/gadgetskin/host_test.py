@@ -11,6 +11,8 @@
    edges keep intermediate colours, no source row is dropped (owner: "fuzzy edges, no antialias").
 5. art_pen_for() / art_pens_moved() with stub graphics calls: 5:5:5 pen cells (grey ramp keeps 32
    shades, error <= 7), the 128 obtained pen cap, and a pen changing colour marks the cache stale.
+6. mui_window() with a stub TypeOfMem: only a window whose UserData is a Window.mui object (or a
+   subclass) is skinned; NULL, odd, non-RAM and foreign UserData draw stock.
 Usage: host_test.py [kickstart.rom]
 """
 import os, re, subprocess, sys, tempfile
@@ -182,8 +184,60 @@ int main(void) {
     print('[OK] art_pen_for: grey ramp 32 shades (error <= 7), 128 pen cap, changed pen colour detected')
 
 
+def mui_check():
+    src = open(os.path.join(HERE, 'gadgetskin.c')).read()
+    fn = re.search(r'static BOOL ram_ptr\(.*?\n', src).group(0)
+    fn += re.search(r'static BOOL mui_window\(.*?\n}\n', src, re.S).group(0)
+    test = r'''
+#include <string.h>
+typedef unsigned char UBYTE; typedef unsigned short UWORD; typedef short BOOL;
+typedef unsigned long ULONG; typedef void *APTR;
+#define TRUE 1
+#define FALSE 0
+struct IClass { struct IClass *cl_Super; const char *cl_ID; };
+struct _Object { void *n[2]; struct IClass *o_Class; };
+#define OCLASS(o) ((((struct _Object *)(o))[-1]).o_Class)
+struct Window { void *UserData; }; struct Layer { struct Window *Window; }; struct RastPort { struct Layer *Layer; };
+static char ram[4096];
+static ULONG TypeOfMem(APTR p) { return (char *)p >= ram && (char *)p < ram + sizeof(ram); }
+%s
+static struct Window win; static struct Layer lay = { &win }; static struct RastPort rp = { &lay };
+static int skinned(void *ud) { win.UserData = ud; return mui_window(&rp); }
+int main(void) {
+    struct IClass *root = (struct IClass *)(ram + 0), *wcl = root + 1, *sub = root + 2, *other = root + 3;
+    char *name = ram + 256, *oname = ram + 300;
+    struct _Object *hdr = (struct _Object *)(ram + 1024), *ohdr = hdr + 4;
+    int fails = 0;
+    strcpy(name, "Window.mui"); strcpy(oname, "Window.mcc");
+    root->cl_ID = name + 7; /* "mui" */
+    wcl->cl_Super = root; wcl->cl_ID = name;
+    sub->cl_Super = wcl; sub->cl_ID = NULL;      /* private app subclass */
+    other->cl_Super = root; other->cl_ID = oname;
+    hdr->o_Class = sub; ohdr->o_Class = other;
+    fails += !skinned(hdr + 1);                  /* MUI window, subclass of Window.mui */
+    hdr->o_Class = wcl; fails += !skinned(hdr + 1);
+    fails += skinned(NULL);
+    fails += skinned((char *)(hdr + 1) + 1);     /* odd */
+    fails += skinned(&win);                      /* not in RAM */
+    fails += skinned(ohdr + 1);                  /* BOOPSI object of another class */
+    fails += skinned(ram + 2048);                /* arbitrary data: class pointer NULL */
+    lay.Window = NULL; fails += mui_window(&rp); /* screen bar layer */
+    fails += mui_window(NULL);
+    return fails;
+}
+''' % fn
+    with tempfile.TemporaryDirectory() as d:
+        c, exe = os.path.join(d, 't.c'), os.path.join(d, 't')
+        open(c, 'w').write(test)
+        subprocess.run(['cc', '-Wall', '-Wno-unused-variable', '-Wno-unused-function', '-o', exe, c], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0, '%d MUI window failures' % r.returncode
+    print('[OK] mui_window: Window.mui and subclasses skinned; NULL, odd, non-RAM, foreign UserData stock')
+
+
 rom_check()
 sysiclass_rom_check()
 gtype_check()
 scale_check()
 lut_check()
+mui_check()
