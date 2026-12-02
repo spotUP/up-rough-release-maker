@@ -75,6 +75,9 @@ def remap_prefs(data, variant, install, renames={}):
             refs.add(m.group(1))
         if FONT.match(s):
             fonts.add(s)
+    # MorphOS skins set no MUI mark pen (OpenMUI's 0x513): left empty, OpenMUI keeps MUI 3.9's salmon rffa997.
+    # s8 = the screen's HIGHLIGHTTEXTPEN, which palette_prefs points at the skin's accent colour.
+    ids.setdefault(0x513, b"s8\0")
     return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), refs, fonts
 
 

@@ -13,6 +13,7 @@ for v in r["variants"]:
     data = open(os.path.join(OUT, v, "mui.prefs"), "rb").read()
     ids = theme2prefs.parse(data)
     assert len(ids) > 150, len(ids)
+    assert ids[0x513] == b"s8\0", ids.get(0x513)   # MUICFG_Pen_Mark: skin accent, not OpenMUI's default salmon rffa997
     blob = b"\n".join(ids.values())
     assert b"SYS:Prefs" not in blob, "unmapped absolute path"
     assert b"5:MUI:Images/%s/%s_Gauge.png" % (v.encode(), v.encode()) in blob
