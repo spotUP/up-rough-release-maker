@@ -21,8 +21,10 @@ trap 'rm -rf "$STAGE"' EXIT
 cd "$ROOT"
 NOTES=app/install-notes
 [ "$PRIVATE" = 1 ] && node tauri/scripts/check-private-profiles.mjs
-read -r RUN SHA < <(gh run list -R "$REPO" -b main -w "Tauri build" -s success -L 1 --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
-[ -n "${RUN:-}" ] || { echo "no successful Tauri build run on main" >&2; exit 1; }
+# Filter on the client: gh's -b/-s server filters lag minutes behind a finished run (2026-12-02).
+read -r RUN SHA < <(gh run list -R "$REPO" -w "Tauri build" -L 30 --json databaseId,headSha,headBranch,conclusion \
+  -q '[.[] | select(.headBranch == "main" and .conclusion == "success")][0] // empty | "\(.databaseId) \(.headSha)"')
+[ -n "${RUN:-}" ] && [ "$RUN" != null ] || { echo "no successful Tauri build run on main" >&2; exit 1; }
 echo "CI run $RUN, commit $SHA"
 # Same path filter as .github/workflows/tauri.yml: a stale CI build would ship old Windows/Linux apps.
 git diff --quiet "$SHA" HEAD -- tauri app/src 'app/package*.json' .github/workflows/tauri.yml || {
