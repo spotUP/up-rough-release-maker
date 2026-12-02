@@ -14,6 +14,7 @@
  * DrawInfo pens only, so an optional PENS trailer in the file gives the skin's
  * frame pens; they are set on the default public screen and restored on CTRL-C.
  */
+#include <string.h>
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <dos/dos.h>
@@ -262,15 +263,16 @@ static UWORD frame_for(ULONG state, UBYTE frames)
 }
 
 /*
- * Fills dst (w*h indices into art palette) with the frame scaled aspect-preserving,
- * centred, border filled with the frame's top-left pixel.
- * shortcut: nearest-neighbour; add a box filter for the truecolour path if downscaled art looks rough
+ * Fills rgb (w*h*3) with the frame scaled aspect-preserving, centred, border filled with the
+ * frame's top-left colour. Each output pixel is the average of the source pixels it covers (box
+ * filter): skin art is drawn ~3x larger than a topaz title bar, and nearest-neighbour dropped
+ * whole rows and the art's own anti-aliased edges.
  */
-static void scale_frame(const struct Art *a, UWORD frame, UBYTE *dst, WORD w, WORD h)
+static void scale_rgb(const struct Art *a, UWORD frame, UBYTE *rgb, WORD w, WORD h)
 {
     const UBYTE *src = a->pix + (ULONG)frame * a->fw * a->h;
-    LONG sw, sh, ox, oy, x, y;
-    UBYTE bg = src[0];
+    const UBYTE *bg = a->pal + src[0] * 3;
+    LONG sw, sh, ox, oy, x, y, sx, sy;
 
     /* fit: scale = min(w/fw, h/h_art), done in integers */
     if ((LONG)w * a->h < (LONG)h * a->fw) {
@@ -285,25 +287,135 @@ static void scale_frame(const struct Art *a, UWORD frame, UBYTE *dst, WORD w, WO
     ox = (w - sw) / 2;
     oy = (h - sh) / 2;
 
-    for (y = 0; y < h; y++) {
-        UBYTE *row = dst + y * w;
-        LONG sy = y - oy;
-        if (sy < 0 || sy >= sh) {
-            for (x = 0; x < w; x++)
-                row[x] = bg;
-            continue;
-        }
-        {
-            const UBYTE *srow = src + ((sy * a->h) / sh) * a->fw;
-            for (x = 0; x < w; x++) {
-                LONG sx = x - ox;
-                row[x] = (sx < 0 || sx >= sw) ? bg : srow[(sx * a->fw) / sw];
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++, rgb += 3) {
+            LONG x0, x1, y0, y1;
+            ULONG r = 0, g = 0, b = 0, n = 0;
+            if (y < oy || y >= oy + sh || x < ox || x >= ox + sw) {
+                rgb[0] = bg[0]; rgb[1] = bg[1]; rgb[2] = bg[2];
+                continue;
             }
+            y0 = ((y - oy) * a->h) / sh;
+            y1 = ((y - oy + 1) * a->h) / sh;
+            x0 = ((x - ox) * a->fw) / sw;
+            x1 = ((x - ox + 1) * a->fw) / sw;
+            if (y1 <= y0) y1 = y0 + 1;
+            if (x1 <= x0) x1 = x0 + 1;
+            for (sy = y0; sy < y1; sy++)
+                for (sx = x0; sx < x1; sx++) {
+                    const UBYTE *c = a->pal + src[sy * a->fw + sx] * 3;
+                    r += c[0]; g += c[1]; b += c[2]; n++;
+                }
+            rgb[0] = (UBYTE)(r / n); rgb[1] = (UBYTE)(g / n); rgb[2] = (UBYTE)(b / n);
         }
-    }
 }
 
 static ULONG c32(UBYTE c) { return (ULONG)c * 0x01010101UL; }
+
+/* ---------- art pens on the Workbench colour map ---------- */
+
+/* shortcut: set by apply_pens() only when the skin has frame pens; without them art gets nearest
+   existing colours, lock Workbench there unconditionally if a pen-less skin looks poor */
+static struct ColorMap *pen_cm; /* Workbench colour map; with pen_scr tells a reopened Workbench */
+static struct SignalSemaphore art_sem; /* draws run on any task */
+static struct ColorMap *art_cm; /* colour map art_pen[] belongs to */
+static UWORD art_pen[4096]; /* RGB 4:4:4 -> pen + 1; 0 = not yet asked */
+static UBYTE art_obt[256]; /* pens obtained on art_cm, released at exit */
+static UWORD art_nobt;
+#define ART_MAX_PENS 128 /* leave the rest of a 256 pen Workbench to programs */
+
+/* Pen for an RGB colour on cm. Only the Workbench colour map gets new pens (released at exit);
+   a full palette or another screen gets the nearest existing colour. Call under art_sem. */
+static UBYTE art_pen_for(struct ColorMap *cm, const UBYTE *c)
+{
+    UWORD k = (UWORD)((c[0] >> 4) << 8 | (c[1] >> 4) << 4 | c[2] >> 4);
+    LONG pen;
+    if (cm != pen_cm)
+        return (UBYTE)FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
+    if (art_cm != cm) { /* Workbench reopened: the old pens went with its colour map */
+        art_cm = cm;
+        art_nobt = 0;
+        memset(art_pen, 0, sizeof art_pen);
+    }
+    if (art_pen[k])
+        return (UBYTE)(art_pen[k] - 1);
+    pen = -1;
+    if (art_nobt < ART_MAX_PENS) {
+        /* the first colour of each 4:4:4 cell, exact: art pixels equal to a frame pen reuse that pen */
+        pen = ObtainBestPen(cm, c32(c[0]), c32(c[1]), c32(c[2]),
+                            OBP_Precision, PRECISION_IMAGE, OBP_FailIfBad, FALSE, TAG_END);
+        if (pen >= 0)
+            art_obt[art_nobt++] = (UBYTE)pen;
+    }
+    if (pen < 0)
+        pen = FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
+    art_pen[k] = (UWORD)(pen + 1);
+    return (UBYTE)pen;
+}
+
+/* ---------- rendered image cache ---------- */
+
+/*
+ * Scaling and pen lookup cost ~60-80 ms per draw on a 68000 (rig 6 bench), and Intuition redraws
+ * every gadget on each activate/refresh, so each art+frame+size+screen is rendered once into a
+ * bitmap like the screen's and each later draw is one blit. Entries live until evicted or exit.
+ */
+struct Cached {
+    struct Art *art;
+    struct ColorMap *cm; /* screen identity; pens in the bitmap belong to it */
+    struct BitMap *bm;
+    UWORD frame;
+    WORD w, h;
+};
+#define NCACHE 48 /* 9 images x 3 states x a few sizes; shortcut: round-robin eviction, LRU if sizes thrash */
+static struct Cached cache[NCACHE];
+static UWORD cache_next;
+
+/* Frees every cached bitmap and forgets the art pens (their colour map is gone). Call under art_sem. */
+static void cache_flush(void)
+{
+    UWORD i;
+    for (i = 0; i < NCACHE; i++) {
+        if (cache[i].bm)
+            FreeBitMap(cache[i].bm);
+        cache[i].bm = NULL;
+    }
+    art_cm = NULL;
+    art_nobt = 0;
+}
+
+/* Renders the frame at w x h into a new bitmap like friend; NULL on no memory. Call under art_sem. */
+static struct BitMap *render(struct Art *a, UWORD frame, WORD w, WORD h, struct Screen *scr, struct BitMap *friend)
+{
+    ULONG n = (ULONG)w * h, i;
+    UBYTE *rgb, *out;
+    struct BitMap *bm;
+    struct RastPort trp;
+    BOOL deep = CyberGfxBase && GetCyberMapAttr(friend, CYBRMATTR_ISCYBERGFX) &&
+                GetCyberMapAttr(friend, CYBRMATTR_DEPTH) > 8;
+
+    if (!deep && !scr->ViewPort.ColorMap)
+        return NULL;
+    if (!(rgb = AllocVec(n * 4, MEMF_ANY))) /* RGB + one pen byte per pixel */
+        return NULL;
+    if (!(bm = AllocBitMap(w, h, GetBitMapAttr(friend, BMA_DEPTH), BMF_MINPLANES, friend))) {
+        FreeVec(rgb);
+        return NULL;
+    }
+    InitRastPort(&trp);
+    trp.BitMap = bm;
+    out = rgb + n * 3;
+    scale_rgb(a, frame, rgb, w, h);
+    if (deep) {
+        WritePixelArray(rgb, 0, 0, w * 3, &trp, 0, 0, w, h, RECTFMT_RGB);
+    } else {
+        for (i = 0; i < n; i++)
+            out[i] = art_pen_for(scr->ViewPort.ColorMap, rgb + i * 3);
+        WriteChunkyPixels(&trp, 0, 0, w - 1, h - 1, out, w);
+    }
+    FreeVec(rgb);
+    return bm;
+}
 
 /* Returns TRUE when drawn; FALSE means the caller falls back to the original. */
 static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
@@ -314,49 +426,38 @@ static BOOL draw_art(Object *o, struct impDraw *m, struct Art *a)
     WORD y = m->imp_Offset.Y + im->TopEdge;
     WORD w = im->Width, h = im->Height;
     struct Screen *scr;
-    UBYTE *idx, *out;
-    ULONG n, i;
-    BOOL ok = FALSE;
+    struct Cached *c = NULL;
+    UWORD frame, i;
 
     if (m->MethodID == IM_DRAWFRAME && m->imp_Dimensions.Width > 0 && m->imp_Dimensions.Height > 0) {
         w = m->imp_Dimensions.Width;
         h = m->imp_Dimensions.Height;
     }
-    if (!rp || w <= 0 || h <= 0 || !(scr = screen_of(rp)))
+    if (!rp || !rp->BitMap || w <= 0 || h <= 0 || !(scr = screen_of(rp)))
         return FALSE;
+    frame = frame_for(m->imp_State, a->frames);
 
-    n = (ULONG)w * h;
-    if (!(idx = AllocVec(n * 4, MEMF_ANY))) /* indices + up to 3 bytes per pixel output */
-        return FALSE;
-    out = idx + n;
-    scale_frame(a, frame_for(m->imp_State, a->frames), idx, w, h);
-
-    if (CyberGfxBase && rp->BitMap && GetCyberMapAttr(rp->BitMap, CYBRMATTR_ISCYBERGFX) &&
-        GetCyberMapAttr(rp->BitMap, CYBRMATTR_DEPTH) > 8) {
-        for (i = 0; i < n; i++) {
-            const UBYTE *c = a->pal + idx[i] * 3;
-            out[i * 3] = c[0];
-            out[i * 3 + 1] = c[1];
-            out[i * 3 + 2] = c[2];
+    ObtainSemaphore(&art_sem);
+    for (i = 0; i < NCACHE; i++)
+        if (cache[i].bm && cache[i].art == a && cache[i].frame == frame && cache[i].w == w && cache[i].h == h &&
+            cache[i].cm == scr->ViewPort.ColorMap) {
+            c = &cache[i];
+            break;
         }
-        WritePixelArray(out, 0, 0, w * 3, rp, x, y, w, h, RECTFMT_RGB);
-        ok = TRUE;
-    } else {
-        struct ColorMap *cm = scr->ViewPort.ColorMap;
-        UBYTE pens[256];
-        if (cm) {
-            for (i = 0; i < a->ncol; i++) {
-                const UBYTE *c = a->pal + i * 3;
-                pens[i] = (UBYTE)FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
-            }
-            for (i = 0; i < n; i++)
-                out[i] = pens[idx[i]];
-            WriteChunkyPixels(rp, x, y, x + w - 1, y + h - 1, out, w);
-            ok = TRUE;
+    if (!c) {
+        struct BitMap *bm = render(a, frame, w, h, scr, rp->BitMap);
+        if (bm) {
+            c = &cache[cache_next];
+            cache_next = (cache_next + 1) % NCACHE;
+            if (c->bm)
+                FreeBitMap(c->bm);
+            c->art = a; c->cm = scr->ViewPort.ColorMap; c->bm = bm; c->frame = frame; c->w = w; c->h = h;
         }
     }
-    FreeVec(idx);
-    return ok;
+    if (c)
+        BltBitMapRastPort(c->bm, 0, 0, rp, x, y, w, h, 0xC0);
+    ReleaseSemaphore(&art_sem);
+    return c != NULL;
 }
 
 /* ---------- dispatcher ---------- */
@@ -436,7 +537,6 @@ static struct IClass *find_sysiclass(void)
 /* ---------- frame pens ---------- */
 
 static struct Screen *pen_scr;
-static struct ColorMap *pen_cm; /* with pen_scr: tells a reopened Workbench at the same address */
 static UWORD old_pens[NUMDRIPENS];
 static LONG new_pens[NUMDRIPENS]; /* -1: untouched */
 /* allocation order when the palette has few free pens: screen bar and title bar first; the
@@ -541,8 +641,12 @@ static void watch_pens(void)
         return;
     ours = pens_ours(s);
     UnlockPubScreen(NULL, s);
-    if (!ours)
+    if (!ours) {
+        ObtainSemaphore(&art_sem);
+        cache_flush(); /* a new colour map can come back at the old address */
+        ReleaseSemaphore(&art_sem);
         Printf((STRPTR)"GadgetSkin: Workbench reopened, frame pens set 0x%lx\n", apply_pens());
+    }
 }
 
 static void restore_pens(void)
@@ -562,6 +666,9 @@ static void restore_pens(void)
         FreeScreenDrawInfo(pen_scr, dri);
         refresh_frames(pen_scr);
     }
+    if (s->ViewPort.ColorMap == art_cm)
+        while (art_nobt)
+            ReleasePen(art_cm, art_obt[--art_nobt]);
     UnlockPubScreen(NULL, s);
 }
 
@@ -607,6 +714,7 @@ int main(void)
         goto out;
     }
     FreeArgs(rda);
+    InitSemaphore(&art_sem);
     if (!(sysi_class = find_sysiclass())) {
         PutStr("GadgetSkin: sysiclass not found\n");
         goto out;
@@ -631,6 +739,7 @@ int main(void)
         PutStr("GadgetSkin: another patch sits on top of sysiclass; remove it first\n");
     }
     restore_pens();
+    cache_flush();
     PutStr("GadgetSkin: removed\n");
     rc = RETURN_OK;
 

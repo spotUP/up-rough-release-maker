@@ -10,7 +10,7 @@ import os, struct, subprocess, sys
 # MorphOS file name -> SYSIA_Which (intuition/imageclass.h)
 WHICH = {'Depth': 0x00, 'Zoom': 0x01, 'Size': 0x02, 'Close': 0x03, 'SDepth': 0x05,
          'Left': 0x0A, 'Up': 0x0B, 'Right': 0x0C, 'Down': 0x0D}
-MAX_COLOURS = 32  # chipset screens remap to existing pens anyway
+MAX_COLOURS = 256  # GSK1 palette limit; GadgetSkin box-filters, then obtains pens per drawn colour
 
 
 def _rgb(path):

@@ -7,6 +7,8 @@
 2. ROM proof: sysiclass instance data is 16 bytes of pre-rendered state; SYSIA_Which is not kept,
    so GadgetSkin must learn it at OM_NEW or from the system gadget rendering the image.
 3. which_for_gtype() from gadgetskin.c, compiled for the host, maps system gadget types to Which.
+4. scale_rgb() from gadgetskin.c box-filters skin art down to the title bar size: anti-aliased
+   edges keep intermediate colours, no source row is dropped (owner: "fuzzy edges, no antialias").
 Usage: host_test.py [kickstart.rom]
 """
 import os, re, subprocess, sys, tempfile
@@ -83,6 +85,44 @@ int main(void) {
     print('[OK] which_for_gtype: close/depth/zoom/size/screen-depth mapped, others -> -1')
 
 
+def scale_check():
+    src = open(os.path.join(HERE, 'gadgetskin.c')).read()
+    fn = re.search(r'struct Art \{.*?\n\};\n', src, re.S).group(0)
+    fn += re.search(r'static void scale_rgb\(.*?\n}\n', src, re.S).group(0)
+    test = r'''
+#include <stdio.h>
+typedef unsigned char UBYTE; typedef unsigned short UWORD; typedef short WORD;
+typedef long LONG; typedef unsigned long ULONG;
+%s
+int main(void) {
+    /* 1 frame, 34x34 vertical ramp of 34 grey levels, drawn into an 11x11 title bar gadget */
+    static UBYTE pal[34 * 3], pix[34 * 34], rgb[11 * 11 * 3];
+    struct Art a = { 3, 1, 34, 34, 34, pal, pix };
+    int i, y, levels = 0, last = -1, fails = 0;
+    for (i = 0; i < 34; i++) pal[i * 3] = pal[i * 3 + 1] = pal[i * 3 + 2] = (UBYTE)(i * 7);
+    for (i = 0; i < 34 * 34; i++) pix[i] = (UBYTE)(i / 34);
+    scale_rgb(&a, 0, rgb, 11, 11);
+    for (y = 0; y < 11; y++) { int v = rgb[y * 33]; if (v != last) levels++; last = v; }
+    fails += levels != 11;            /* every output row a distinct level */
+    fails += rgb[0] != 7;             /* row 0 = mean of source rows 0..2 (0, 7, 14), nearest gave 0 */
+    /* 2x2 black/white checker into 1x1: box filter gives mid grey, nearest gave black or white */
+    pal[0] = pal[1] = pal[2] = 0; pal[3] = pal[4] = pal[5] = 254;
+    pix[0] = 0; pix[1] = 1; pix[2] = 1; pix[3] = 0; a.fw = a.h = 2; a.ncol = 2;
+    scale_rgb(&a, 0, rgb, 1, 1);
+    fails += rgb[0] != 127;
+    return fails;
+}
+''' % fn
+    with tempfile.TemporaryDirectory() as d:
+        c, exe = os.path.join(d, 't.c'), os.path.join(d, 't')
+        open(c, 'w').write(test)
+        subprocess.run(['cc', '-Wall', '-o', exe, c], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0, '%d scale failures' % r.returncode
+    print('[OK] scale_rgb: 34px art -> 11px keeps 11 levels, checker averages to grey')
+
+
 rom_check()
 sysiclass_rom_check()
 gtype_check()
+scale_check()
