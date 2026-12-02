@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-check: python3 -I test_morphos2prefs.py [SKIN_DIR] -- imports a MorphOS skin (default: the owner's FlatPapillon download,
 read only) into the session scratchpad and checks the prefs parse, paths are remapped, palette and icons are well formed."""
-import os, struct, sys
+import os, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import morphos2prefs, theme2prefs
 
@@ -16,7 +16,13 @@ for v in r["variants"]:
     data = open(os.path.join(OUT, v, "mui.prefs"), "rb").read()
     ids = theme2prefs.parse(data)
     assert len(ids) > 150, len(ids)
-    assert ids[0x2b].startswith(b":0666"), ids[0x2b]   # button labels clear the outline (button_padding)
+    assert ids[0x2b] == b":08866:%s/TextButton.png\0" % v.encode(), ids[0x2b]   # our flat_button art, labels clear the outline
+    tb = os.path.join(OUT, "MUI", "Images", "frames", v, "TextButton.png")
+    raw = subprocess.run(["magick", tb, "-depth", "8", "rgba:-"], capture_output=True, check=True).stdout
+    assert len(raw) == 72 * 24 * 4, len(raw)
+    a = lambda x, y: raw[(y * 72 + x) * 4 + 3]
+    assert a(12, 12) == 0 and a(2, 12) == a(3, 12) == 255 and a(4, 12) == 0 and a(2, 2) == 0   # outline at x 2..3, round corner
+    assert raw[(12 * 72 + 48 + 12) * 4] == 0 and raw[(12 * 72 + 48 + 3) * 4] == 255   # mask: content from 4 px
     assert ids[0x513] == b"s8\0", ids.get(0x513)   # MUICFG_Pen_Mark: skin accent, not OpenMUI's default salmon rffa997
     blob = b"\n".join(ids.values())
     assert b"SYS:Prefs" not in blob, "unmapped absolute path"

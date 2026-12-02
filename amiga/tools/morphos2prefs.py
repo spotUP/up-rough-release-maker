@@ -72,7 +72,50 @@ def button_padding(spec):
     return b":%s%s%s%X%X:" % (m.group(1), side.encode(), side.encode(), t, b) + spec[m.end():]
 
 
-def remap_prefs(data, variant, install, renames={}):
+FLAT_BUTTON = "TextButton.png"   # drawn by flat_button, next to the skin's Button.png in MUI:Images/frames/<V>/
+
+
+def flat_button(src, dst, cell=24, margin=2, line=2, radius=5):
+    """Draw our own text button frame (normal, pressed, mask cells; MUI 4 picture frame layout) when the skin's button
+    is a flat outline: one opaque colour per cell, transparent centre. Only those two colours are read from the skin.
+    MorphOS sizes the skin's 36 px cell for a ~16 px font (30 px drawn, ~6 px corner, radius/height 0.2); MUI 4 draws
+    corners at real size, so under Topaz 8 the same corners turn the 23 px button into a pill (owner fail 2026-12-02).
+    radius 5 on a 24 px drawn button keeps the skin's ratio. Returns False (skin art kept) for any other button style."""
+    w, h = (int(n) for n in subprocess.run(["magick", "identify", "-format", "%w %h", src], capture_output=True, check=True).stdout.split())
+    raw = subprocess.run(["magick", src, "-depth", "8", "rgba:-"], capture_output=True, check=True).stdout
+    if w != 3 * h:
+        return False
+    px = lambda x, y: tuple(raw[(y * w + x) * 4:(y * w + x) * 4 + 4])
+    cols = []
+    for c in range(2):
+        seen = {px(c * h + x, y)[:3] for y in range(h) for x in range(h) if px(c * h + x, y)[3] > 200}
+        if len(seen) != 1 or px(c * h + h // 2, h // 2)[3]:
+            return False
+        cols.append(seen.pop())
+
+    def inside(x, y, inset, r):   # point in the rounded rect inset px from the cell edge, corner radius r
+        lo, hi = inset + r, cell - inset - r
+        dx, dy = max(lo - x, 0, x - hi), max(lo - y, 0, y - hi)
+        return inset <= x <= cell - inset and inset <= y <= cell - inset and dx * dx + dy * dy <= r * r
+
+    ss = [(i + 0.5) / 4 for i in range(4)]   # 4x4 supersampling per pixel for the anti-aliased edge
+    alpha = [[round(255 * sum(inside(x + a, y + b, margin, radius) and not inside(x + a, y + b, margin + line, radius - line)
+                              for a in ss for b in ss) / 16) for x in range(cell)] for y in range(cell)]
+    inner = margin + line
+    out = bytearray()
+    for y in range(cell):
+        for c in range(3):
+            for x in range(cell):
+                if c < 2:
+                    out += bytes(cols[c]) + bytes([alpha[y][x]])
+                else:   # mask: white = frame thickness, black = content area
+                    v = 0 if inner <= x < cell - inner and inner <= y < cell - inner else 255
+                    out += bytes([v, v, v, 255])
+    subprocess.run(["magick", "-size", "%dx%d" % (3 * cell, cell), "-depth", "8", "rgba:-", "png32:" + dst], input=bytes(out), check=True)
+    return True
+
+
+def remap_prefs(data, variant, install, renames={}, flat=()):
     """(new prefs bytes, relative image paths still referenced, font specs). Only absolute SYS:Prefs/Skins/<v>/ paths
     and image names short_name shortened change."""
     ids = theme2prefs.parse(data)
@@ -91,7 +134,11 @@ def remap_prefs(data, variant, install, renames={}):
     # s8 = the screen's HIGHLIGHTTEXTPEN, which palette_prefs points at the skin's accent colour.
     ids.setdefault(0x513, b"s8\0")
     if 0x2b in ids:
-        ids[0x2b] = button_padding(ids[0x2b])
+        m = re.match(rb":[0-9a-fA-F]{5}:([^\x00\xa7]+)/Button\.png\0$", ids[0x2b])
+        if m and m.group(1).decode("latin-1") in flat:   # our flat_button art: 8 px label gap left/right, 6 above/below
+            ids[0x2b] = b":%s8866:%s/%s\0" % (ids[0x2b][1:2], m.group(1), FLAT_BUTTON.encode())
+        else:
+            ids[0x2b] = button_padding(ids[0x2b])
     return theme2prefs.form(b"".join(struct.pack(">LL", k, len(v)) + v for k, v in ids.items())), refs, fonts
 
 
@@ -124,9 +171,12 @@ def convert(skin, out, install="MUI:Images", wallpaper="1024x768"):
             for f in sorted(os.listdir(src)) if os.path.isdir(src) else []:
                 if f.lower().endswith((".mim", ".png")) and os.path.isfile(os.path.join(src, f)) and (src != os.path.join(skins, v) or f.startswith(v)):
                     shutil.copyfile(os.path.join(src, f), os.path.join(dst, short_name(f, v, renames)))   # skin dir: only the MUI backgrounds (<V>_*.png), not window art
+    frames = os.path.join(out, "MUI", "Images", "frames")
+    flat = {v for v in variants if os.path.isfile(os.path.join(frames, v, "Button.png"))
+            and flat_button(os.path.join(frames, v, "Button.png"), os.path.join(frames, v, FLAT_BUTTON))}
     for v in variants:
         os.makedirs(os.path.join(out, v), exist_ok=True)
-        prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install, renames)
+        prefs, refs[v], f = remap_prefs(open(os.path.join(skins, v, "mui.prefs"), "rb").read(), v, install, renames, flat)
         fonts |= f
         open(os.path.join(out, v, "mui.prefs"), "wb").write(prefs)
         open(os.path.join(out, v, "palette.prefs"), "wb").write(palette_prefs(*skin_config(os.path.join(skins, v, "SkinConfig"))))
