@@ -8,6 +8,7 @@
 #     ReleaseDropper/UP-MCC/         (up_mcc_dist output with its Installer script)
 #     ReleaseDropper/OpenMUI/        (upstream OpenMUI v1.0 release, with its Install script and licences; its UP- classes replaced by ours)
 #     ReleaseDropper/Fonts/          (Topaz Pro 16 bitmap font for the NFO preview on RTG screens, from amiga/fonts, with its MIT LICENSE)
+#     ReleaseDropper/UP-MCC/GadgetSkin/ (amiga/gadgetskin/GadgetSkin, its SYS:WBStartup start icon, the .gsk packer; no skin)
 #     ReleaseDropper/README, INSTALL.txt
 # OpenMUI: OPENMUI_LHA=<path> or a cached `gh release download` into amiga/build/openmui, sha256 pinned below.
 # Builds nothing: build packer-cli and up_mcc_dist first. Keys never go to public CI,
@@ -26,6 +27,7 @@ for t in python3 rsvg-convert magick; do
 done
 [ -x "$B/packer-cli" ] || { echo "no $B/packer-cli: build it first" >&2; exit 1; }
 [ -f "$U/dist/UP-MCC/Install-UP-MCC" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first" >&2; exit 1; }
+[ -x "$A/gadgetskin/GadgetSkin" ] || { echo "no $A/gadgetskin/GadgetSkin: make -C amiga/gadgetskin first" >&2; exit 1; }
 
 # OpenMUI (no-keyfile MUI replacement) ships as the upstream release archive, verified by hash.
 OPENMUI_SHA=3fe44bca5aa1d34eb56048b870bf7c20074f918091a25315782eb3c9a68a28e5
@@ -68,6 +70,16 @@ cp "$A/fonts/LICENSE" "$D/Fonts/LICENSE"
 mkdir -p "$D/UP-MCC/Fonts"
 cp -R "$A/fonts/Inter.font" "$A/fonts/Inter" "$D/UP-MCC/Fonts/"
 cp "$A/fonts/LICENSE.Inter" "$D/Fonts/LICENSE.Inter"
+# GadgetSkin: Install-UP-MCC copies it to C: and the start script + icon to SYS:WBStartup (runs after all of
+# S:User-Startup, so UP-Term's Patina-Pens block cannot overwrite its frame pens). It is a Shell program
+# (ReadArgs, Printf), so IconX gives it a CLI and Run detaches it. No skin ships: no Up Rough art exists yet.
+G="$D/UP-MCC/GadgetSkin"
+mkdir -p "$G/WBStartup"
+cp "$A/gadgetskin/GadgetSkin" "$A/tools/gadgetskin_pack.py" "$G/"
+printf '%s\n' '; Starts GadgetSkin when a skin is installed (make one with gadgetskin_pack.py)' \
+  'If EXISTS ENV:Sys/GadgetSkin.gsk' '  Run >NIL: C:GadgetSkin' 'EndIf' > "$G/WBStartup/GadgetSkin"
+python3 "$A/tools/mkicon.py" "$ROOT/tauri/src-tauri/icons/icon.svg" "$G/WBStartup/GadgetSkin.info" --stack 4096 \
+  --default-tool C:IconX --tooltype WINDOW=NIL: --tooltype DONOTWAIT
 if [ "$PRIVATE" = 1 ]; then
   node "$ROOT/tauri/scripts/check-private-profiles.mjs"
   for g in "$ROOT"/app/private-profiles/*/; do
@@ -106,6 +118,10 @@ Up Rough Release Dropper - Amiga
       UP-MCC/Themes/OpenMUI/Dark.prefs (copy Light.prefs to ENV: and
       ENVARC:OpenMUI/global.prefs for the light look, or the backup
       to restore your own; programs started afterwards use it).
+      It also offers GadgetSkin (window gadget art): C:GadgetSkin
+      and a start icon in SYS:WBStartup. It stays idle until a skin
+      is saved as ENVARC:Sys/GadgetSkin.gsk (none ships; make one
+      with UP-MCC/GadgetSkin/gadgetskin_pack.py on a computer).
       Workbench colours (palette.prefs, PublicScreens.iff, screen
       pens) are never touched. MUI 3.8 ignores these colours and
       shows the Light look.

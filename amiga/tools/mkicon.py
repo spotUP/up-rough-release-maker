@@ -95,7 +95,12 @@ def colour_icon(px, size=SIZE):
     return b'FORM' + struct.pack('>L', len(body)) + body
 
 
-def icon(px, stack, size=SIZE, otype=3):   # otype: do_Type, 1 disk 2 drawer 3 tool 4 project 5 trashcan
+def amiga_str(t):
+    b = t.encode('latin-1') + b'\0'
+    return struct.pack('>L', len(b)) + b
+
+
+def icon(px, stack, size=SIZE, otype=3, default_tool=None, tooltypes=()):   # otype: do_Type, 1 disk 2 drawer 3 tool 4 project 5 trashcan
     w = h = size
     gadget = struct.pack('>LhhhhHHHLLLLLHL',
                          0, 0, 0, w, h,
@@ -108,11 +113,15 @@ def icon(px, stack, size=SIZE, otype=3):   # otype: do_Type, 1 disk 2 drawer 3 t
     diskobj = struct.pack('>HH', 0xE310, 1) + gadget + struct.pack(
         '>BBLLllLLl',
         otype, 0,                      # do_Type (WBTOOL for the app icon)
-        0, 0,                          # no default tool, no tooltypes
+        1 if default_tool else 0,      # do_DefaultTool, do_ToolTypes: non-zero = data follows the image
+        1 if tooltypes else 0,
         NO_ICON_POSITION, NO_ICON_POSITION,
         0, 0, stack)
     image = struct.pack('>hhhhhLBBL', 0, 0, w, h, 2, 1, 3, 0, 0) + planes([classic_pen(p) for p in px], w, h)
-    return diskobj + image + colour_icon(px, size)
+    extra = amiga_str(default_tool) if default_tool else b''
+    if tooltypes:  # array size (count + 1) * 4, then each string
+        extra += struct.pack('>L', (len(tooltypes) + 1) * 4) + b''.join(amiga_str(t) for t in tooltypes)
+    return diskobj + image + extra + colour_icon(px, size)
 
 
 def main():
@@ -120,10 +129,18 @@ def main():
     ap.add_argument('svg')
     ap.add_argument('out')
     ap.add_argument('--stack', type=int, default=49152)
+    ap.add_argument('--default-tool', help='makes a project icon run by this tool (e.g. C:IconX)')
+    ap.add_argument('--tooltype', action='append', default=[])
     a = ap.parse_args()
-    data = icon(rgba(a.svg), a.stack)
-    # self-check: DiskObject 78 bytes, Image header 20 + planar data, then a whole FORM
+    data = icon(rgba(a.svg), a.stack, otype=4 if a.default_tool else 3,
+                default_tool=a.default_tool, tooltypes=a.tooltype)
+    # self-check: DiskObject 78 bytes, Image header 20 + planar data, default tool + tooltypes, then a whole FORM
     form = 78 + 20 + 2 * SIZE * ((SIZE + 15) // 16) * 2
+    if a.default_tool:
+        assert struct.unpack('>L', data[form:form + 4])[0] == len(a.default_tool) + 1
+        form += 4 + len(a.default_tool) + 1
+    if a.tooltype:
+        form += 4 + sum(4 + len(t) + 1 for t in a.tooltype)
     assert data[:2] == b'\xe3\x10' and data[form:form + 4] == b'FORM'
     assert struct.unpack('>L', data[form + 4:form + 8])[0] + 8 == len(data) - form
     assert struct.unpack('>l', data[74:78])[0] == a.stack
