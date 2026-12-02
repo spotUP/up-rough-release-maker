@@ -436,6 +436,7 @@ static struct IClass *find_sysiclass(void)
 /* ---------- frame pens ---------- */
 
 static struct Screen *pen_scr;
+static struct ColorMap *pen_cm; /* with pen_scr: tells a reopened Workbench at the same address */
 static UWORD old_pens[NUMDRIPENS];
 static LONG new_pens[NUMDRIPENS]; /* -1: untouched */
 /* allocation order when the palette has few free pens: screen bar and title bar first; the
@@ -460,8 +461,9 @@ static void refresh_frames(struct Screen *s)
         SetWindowTitles(w, (UBYTE *)~0, w->ScreenTitle ? w->ScreenTitle : s->DefaultTitle);
 }
 
-/* Sets the skin's frame pens on the default public screen (kept locked until restore);
-   returns a bit per DrawInfo pen index set. */
+/* Sets the skin's frame pens on Workbench; returns a bit per DrawInfo pen index set. The screen
+   is not kept locked: a held lock stops IPrefs closing Workbench for a new screen mode, so
+   watch_pens() re-applies on the reopened screen. */
 static LONG apply_pens(void)
 {
     struct DrawInfo *dri;
@@ -470,13 +472,14 @@ static LONG apply_pens(void)
 
     for (i = 0; i < NUMDRIPENS; i++)
         new_pens[i] = -1;
-    if (!nframe_pens || !(pen_scr = LockPubScreen(NULL)))
+    if (!nframe_pens || !(pen_scr = LockPubScreen((UBYTE *)"Workbench")))
         return 0;
     if (!(dri = GetScreenDrawInfo(pen_scr))) {
         UnlockPubScreen(NULL, pen_scr);
         pen_scr = NULL;
         return 0;
     }
+    pen_cm = pen_scr->ViewPort.ColorMap;
     for (j = 0; j < sizeof pen_order; j++)
         for (i = 0; i < nframe_pens; i++) {
             const UBYTE *e = frame_pens + i * 4;
@@ -506,26 +509,60 @@ static LONG apply_pens(void)
     }
     FreeScreenDrawInfo(pen_scr, dri);
     refresh_frames(pen_scr);
+    UnlockPubScreen(NULL, pen_scr);
     return set;
+}
+
+/* TRUE when s is still the screen apply_pens() set (same pointer and colour map, our pens still in
+   its DrawInfo; a reopened Workbench can come back at the same address with stock pens). */
+static BOOL pens_ours(struct Screen *s)
+{
+    struct DrawInfo *dri;
+    BOOL ours = s == pen_scr && s->ViewPort.ColorMap == pen_cm;
+    UWORD i;
+
+    if (ours && (dri = GetScreenDrawInfo(s))) {
+        for (i = 0; i < NUMDRIPENS && i < dri->dri_NumPens; i++)
+            if (new_pens[i] >= 0 && dri->dri_Pens[i] != (UWORD)new_pens[i])
+                ours = FALSE;
+        FreeScreenDrawInfo(s, dri);
+    }
+    return ours;
+}
+
+/* Workbench closed and reopened (new screen mode): its pens went with the old colour map,
+   set them again on the new screen. */
+static void watch_pens(void)
+{
+    struct Screen *s;
+    BOOL ours;
+
+    if (!nframe_pens || !(s = LockPubScreen((UBYTE *)"Workbench")))
+        return;
+    ours = pens_ours(s);
+    UnlockPubScreen(NULL, s);
+    if (!ours)
+        Printf((STRPTR)"GadgetSkin: Workbench reopened, frame pens set 0x%lx\n", apply_pens());
 }
 
 static void restore_pens(void)
 {
     struct DrawInfo *dri;
+    struct Screen *s;
     UWORD i;
 
-    if (!pen_scr)
+    if (!pen_scr || !(s = LockPubScreen((UBYTE *)"Workbench")))
         return;
-    if ((dri = GetScreenDrawInfo(pen_scr))) {
+    if (pens_ours(s) && (dri = GetScreenDrawInfo(pen_scr))) {
         for (i = 0; i < NUMDRIPENS; i++)
             if (new_pens[i] != -1) {
                 dri->dri_Pens[i] = old_pens[i];
                 ReleasePen(pen_scr->ViewPort.ColorMap, new_pens[i]);
             }
         FreeScreenDrawInfo(pen_scr, dri);
+        refresh_frames(pen_scr);
     }
-    refresh_frames(pen_scr);
-    UnlockPubScreen(NULL, pen_scr);
+    UnlockPubScreen(NULL, s);
 }
 
 static BOOL try_remove(void)
@@ -584,7 +621,11 @@ int main(void)
     Flush(Output()); /* buffered Printf would stay unseen: we wait for CTRL-C below */
 
     for (;;) {
-        Wait(SIGBREAKF_CTRL_C);
+        /* shortcut: 1 s poll, no Workbench reopen notification in OS 3.x */
+        while (!(SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C)) {
+            Delay(50);
+            watch_pens();
+        }
         if (try_remove())
             break;
         PutStr("GadgetSkin: another patch sits on top of sysiclass; remove it first\n");
