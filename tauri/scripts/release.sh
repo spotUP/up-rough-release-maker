@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Builds the three release zips on ~/Desktop: universal macOS app locally,
-# Windows exe and Linux AppImage from the latest green "Tauri build" run on main.
+# Builds the four release archives on ~/Desktop: universal macOS app locally,
+# Windows exe and Linux AppImage from the latest green "Tauri build" run on main,
+# and the Amiga LHA (packer-cli, UP-MCC, GadgetSkin rebuilt here, then
+# amiga/tools/release-lha.sh).
 # The CI build must cover every app change in local HEAD, else the script stops:
 # start one with `gh workflow run "Tauri build" -R spotUP/up-rough-release-maker --ref main`.
 # CI is free only while the repo stays public (a private repo stops at 0 steps on billing).
-# --private: the same three zips with app/private-profiles (keys): bundled in the
+# --private: the same four archives; the three zips get app/private-profiles (keys): bundled in the
 # macOS app, a private-profiles/ folder beside the CI exe and AppImage (profiles.rs
 # seeds from there). Keys never go to public CI.
 set -euo pipefail
@@ -70,3 +72,9 @@ for pair in $PAIRS; do
   (cd "$STAGE/${pair##*:}" && ditto -c -k --sequesterRsrc . "$zip")
   echo "wrote $zip"
 done
+
+# Amiga: incremental rebuilds so the LHA never ships stale classes or packer-cli.
+nice -n 19 cmake --build amiga/build/m68k-am -- -j3
+nice -n 19 cmake --build amiga/build/upmcc --target up_mcc_dist -- -j3
+nice -n 19 make -C amiga/gadgetskin
+RELEASE_OUT="$OUT" bash amiga/tools/release-lha.sh $([ "$PRIVATE" = 1 ] && echo --private)

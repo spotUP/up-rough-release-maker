@@ -25,7 +25,7 @@ renderer and shared TypeScript it loads.
 | Test (CI) | `cd app && npm test` (`vitest run`, suites under `test/unit/**/*.spec.ts`); `nice -n 19 cargo test --manifest-path tauri/src-tauri/Cargo.toml` |
 | One test file | `cd app && npx vitest run test/unit/<name>.spec.ts` |
 | Stop / cleanup | quit the app window (or Ctrl-C the `tauri dev` terminal) |
-| Release zips ("make releases") | `bash tauri/scripts/release.sh` (`--private` adds `app/private-profiles`); three zips on `~/Desktop` |
+| Release zips ("make releases") | `bash tauri/scripts/release.sh` (`--private` adds `app/private-profiles`); four archives on `~/Desktop`: macOS, Windows, Linux zips and the Amiga LHA |
 | Release CI build | `gh workflow run "Tauri build" -R spotUP/up-rough-release-maker --ref main`, wait for green, then run the release row |
 
 Release build notes (2026-12-02, after a stale release nearly shipped):
