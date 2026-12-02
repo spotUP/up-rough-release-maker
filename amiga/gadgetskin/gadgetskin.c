@@ -314,34 +314,50 @@ static ULONG c32(UBYTE c) { return (ULONG)c * 0x01010101UL; }
 
 /* ---------- art pens on the Workbench colour map ---------- */
 
-/* shortcut: set by apply_pens() only when the skin has frame pens; without them art gets nearest
-   existing colours, lock Workbench there unconditionally if a pen-less skin looks poor */
-static struct ColorMap *pen_cm; /* Workbench colour map; with pen_scr tells a reopened Workbench */
+static struct ColorMap *pen_cm; /* Workbench colour map (set by apply_pens()); with pen_scr tells a reopened Workbench */
 static struct SignalSemaphore art_sem; /* draws run on any task */
-static struct ColorMap *art_cm; /* colour map art_pen[] belongs to */
-static UWORD art_pen[4096]; /* RGB 4:4:4 -> pen + 1; 0 = not yet asked */
+static struct ColorMap *art_cm; /* colour map art_map[] belongs to */
+/*
+ * RGB 5:5:5 cell -> pen, open addressing: (key + 1) << 16 | pen, 0 = empty. 4:4:4 cells left
+ * errors up to 15/255 and collapsed the box-filtered greys to a handful of shades; 5:5:5 halves
+ * the error and FlatPapillon (light or dark) needs ~90 cells at title bar sizes (host_test lut_check).
+ */
+#define ART_HASH 512
+static ULONG art_map[ART_HASH];
+static UWORD art_nmap;
 static UBYTE art_obt[256]; /* pens obtained on art_cm, released at exit */
 static UWORD art_nobt;
+static ULONG art_rgb[256]; /* colour (8:8:8) each pen had when cached bitmaps used it; 0 = unused */
 #define ART_MAX_PENS 128 /* leave the rest of a 256 pen Workbench to programs */
+
+static ULONG pen_rgb(struct ColorMap *cm, UBYTE pen)
+{
+    ULONG c[3];
+    GetRGB32(cm, pen, 1, c);
+    return 0x01000000UL | (c[0] >> 24) << 16 | (c[1] >> 24) << 8 | c[2] >> 24; /* top byte: used */
+}
 
 /* Pen for an RGB colour on cm. Only the Workbench colour map gets new pens (released at exit);
    a full palette or another screen gets the nearest existing colour. Call under art_sem. */
 static UBYTE art_pen_for(struct ColorMap *cm, const UBYTE *c)
 {
-    UWORD k = (UWORD)((c[0] >> 4) << 8 | (c[1] >> 4) << 4 | c[2] >> 4);
+    UWORD k = (UWORD)((c[0] >> 3) << 10 | (c[1] >> 3) << 5 | c[2] >> 3), h = (k ^ k >> 7) & (ART_HASH - 1);
     LONG pen;
     if (cm != pen_cm)
         return (UBYTE)FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
     if (art_cm != cm) { /* Workbench reopened: the old pens went with its colour map */
         art_cm = cm;
         art_nobt = 0;
-        memset(art_pen, 0, sizeof art_pen);
+        art_nmap = 0;
+        memset(art_map, 0, sizeof art_map);
+        memset(art_rgb, 0, sizeof art_rgb);
     }
-    if (art_pen[k])
-        return (UBYTE)(art_pen[k] - 1);
+    for (; art_map[h]; h = (h + 1) & (ART_HASH - 1))
+        if (art_map[h] >> 16 == (ULONG)k + 1)
+            return (UBYTE)art_map[h];
     pen = -1;
     if (art_nobt < ART_MAX_PENS) {
-        /* the first colour of each 4:4:4 cell, exact: art pixels equal to a frame pen reuse that pen */
+        /* the first colour of each 5:5:5 cell, exact: art pixels equal to a frame pen reuse that pen */
         pen = ObtainBestPen(cm, c32(c[0]), c32(c[1]), c32(c[2]),
                             OBP_Precision, PRECISION_IMAGE, OBP_FailIfBad, FALSE, TAG_END);
         if (pen >= 0)
@@ -349,7 +365,12 @@ static UBYTE art_pen_for(struct ColorMap *cm, const UBYTE *c)
     }
     if (pen < 0)
         pen = FindColor(cm, c32(c[0]), c32(c[1]), c32(c[2]), -1);
-    art_pen[k] = (UWORD)(pen + 1);
+    if (art_nmap < ART_HASH / 2) { /* past half full: not cached, probes stay short */
+        art_map[h] = ((ULONG)k + 1) << 16 | (UBYTE)pen;
+        art_nmap++;
+    }
+    if (!art_rgb[(UBYTE)pen])
+        art_rgb[(UBYTE)pen] = pen_rgb(cm, (UBYTE)pen);
     return (UBYTE)pen;
 }
 
@@ -371,8 +392,9 @@ struct Cached {
 static struct Cached cache[NCACHE];
 static UWORD cache_next;
 
-/* Frees every cached bitmap and forgets the art pens (their colour map is gone). Call under art_sem. */
-static void cache_flush(void)
+/* Frees every cached bitmap and forgets the art pens; release: art_cm is still alive, give its pens
+   back first. Call under art_sem. */
+static void cache_flush(BOOL release)
 {
     UWORD i;
     for (i = 0; i < NCACHE; i++) {
@@ -380,8 +402,24 @@ static void cache_flush(void)
             FreeBitMap(cache[i].bm);
         cache[i].bm = NULL;
     }
+    if (release && art_cm)
+        while (art_nobt)
+            ReleasePen(art_cm, art_obt[--art_nobt]);
     art_cm = NULL;
     art_nobt = 0;
+}
+
+/* TRUE when a pen the cached bitmaps use changed colour on cm (palette prefs, a program's SetRGB32):
+   chunky bitmaps hold pen numbers, so they would show the new colour. Call under art_sem. */
+static BOOL art_pens_moved(struct ColorMap *cm)
+{
+    UWORD i;
+    if (cm != art_cm)
+        return FALSE;
+    for (i = 0; i < 256; i++)
+        if (art_rgb[i] && art_rgb[i] != pen_rgb(cm, (UBYTE)i))
+            return TRUE;
+    return FALSE;
 }
 
 /* Renders the frame at w x h into a new bitmap like friend; NULL on no memory. Call under art_sem. */
@@ -581,14 +619,13 @@ static LONG apply_pens(void)
 
     for (i = 0; i < NUMDRIPENS; i++)
         new_pens[i] = -1;
-    if (!nframe_pens || !(pen_scr = LockPubScreen((UBYTE *)"Workbench")))
+    if (!(pen_scr = LockPubScreen((UBYTE *)"Workbench")))
         return 0;
-    if (!(dri = GetScreenDrawInfo(pen_scr))) {
+    pen_cm = pen_scr->ViewPort.ColorMap; /* art pens are obtained here, with or without frame pens */
+    if (!nframe_pens || !(dri = GetScreenDrawInfo(pen_scr))) {
         UnlockPubScreen(NULL, pen_scr);
-        pen_scr = NULL;
         return 0;
     }
-    pen_cm = pen_scr->ViewPort.ColorMap;
     for (j = 0; j < sizeof pen_order; j++)
         for (i = 0; i < nframe_pens; i++) {
             const UBYTE *e = frame_pens + i * 4;
@@ -644,15 +681,21 @@ static BOOL pens_ours(struct Screen *s)
 static void watch_pens(void)
 {
     struct Screen *s;
-    BOOL ours;
+    BOOL ours, moved;
 
-    if (!nframe_pens || !(s = LockPubScreen((UBYTE *)"Workbench")))
+    if (!(s = LockPubScreen((UBYTE *)"Workbench")))
         return;
     ours = pens_ours(s);
+    ObtainSemaphore(&art_sem);
+    if ((moved = ours && art_pens_moved(s->ViewPort.ColorMap)))
+        cache_flush(TRUE);
+    ReleaseSemaphore(&art_sem);
+    if (moved)
+        refresh_frames(s); /* redraw with bitmaps re-rendered from the new colours */
     UnlockPubScreen(NULL, s);
     if (!ours) {
         ObtainSemaphore(&art_sem);
-        cache_flush(); /* a new colour map can come back at the old address */
+        cache_flush(FALSE); /* a new colour map can come back at the old address */
         ReleaseSemaphore(&art_sem);
         Printf((STRPTR)"GadgetSkin: Workbench reopened, frame pens set 0x%lx\n", apply_pens());
     }
@@ -748,7 +791,7 @@ int main(void)
         PutStr("GadgetSkin: another patch sits on top of sysiclass; remove it first\n");
     }
     restore_pens();
-    cache_flush();
+    cache_flush(FALSE);
     PutStr("GadgetSkin: removed\n");
     rc = RETURN_OK;
 

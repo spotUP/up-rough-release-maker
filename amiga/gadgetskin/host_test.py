@@ -9,6 +9,8 @@
 3. which_for_gtype() from gadgetskin.c, compiled for the host, maps system gadget types to Which.
 4. scale_rgb() from gadgetskin.c box-filters skin art down to the title bar size: anti-aliased
    edges keep intermediate colours, no source row is dropped (owner: "fuzzy edges, no antialias").
+5. art_pen_for() / art_pens_moved() with stub graphics calls: 5:5:5 pen cells (grey ramp keeps 32
+   shades, error <= 7), the 128 obtained pen cap, and a pen changing colour marks the cache stale.
 Usage: host_test.py [kickstart.rom]
 """
 import os, re, subprocess, sys, tempfile
@@ -122,7 +124,66 @@ int main(void) {
     print('[OK] scale_rgb: 34px art -> 11px keeps 11 levels, checker averages to grey')
 
 
+def lut_check():
+    src = open(os.path.join(HERE, 'gadgetskin.c')).read()
+    fn = re.search(r'static ULONG c32\(.*?\n', src).group(0)
+    fn += re.search(r'static struct ColorMap \*pen_cm;.*?static UBYTE art_pen_for\(.*?\n}\n', src, re.S).group(0)
+    fn += re.search(r'static BOOL art_pens_moved\(.*?\n}\n', src, re.S).group(0)
+    test = r'''
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+typedef unsigned char UBYTE; typedef unsigned short UWORD; typedef short BOOL;
+typedef long LONG; typedef unsigned long ULONG;
+#define TRUE 1
+#define FALSE 0
+#define TAG_END 0
+#define OBP_Precision 1
+#define OBP_FailIfBad 2
+#define PRECISION_IMAGE 0
+struct ColorMap { int dummy; }; struct SignalSemaphore { int dummy; };
+static ULONG palette[256]; static int next_pen = 8, obtained;
+static LONG ObtainBestPen(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, ...)
+{ palette[next_pen] = (r >> 24) << 16 | (g >> 24) << 8 | b >> 24; obtained++; return next_pen < 256 ? next_pen++ : -1; }
+static LONG FindColor(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, LONG max) { return 1; }
+static void GetRGB32(struct ColorMap *cm, ULONG pen, ULONG n, ULONG *c)
+{ c[0] = ((palette[pen] >> 16) & 255) * 0x01010101UL; c[1] = ((palette[pen] >> 8) & 255) * 0x01010101UL; c[2] = (palette[pen] & 255) * 0x01010101UL; }
+%s
+int main(void) {
+    static struct ColorMap wb;
+    UBYTE c[3], pens[256];
+    int i, shades = 0, fails = 0, maxerr = 0, before;
+    pen_cm = &wb;
+    for (i = 0; i < 256; i++) {
+        c[0] = c[1] = c[2] = (UBYTE)i;
+        pens[i] = art_pen_for(&wb, c);
+        if (!i || pens[i] != pens[i - 1]) shades++;
+        if (i - (int)(palette[pens[i]] & 255) > maxerr) maxerr = i - (int)(palette[pens[i]] & 255);
+    }
+    fails += shades != 32;            /* 4:4:4 gave 16 */
+    fails += maxerr > 7;
+    before = obtained;
+    c[0] = c[1] = c[2] = 0x81; fails += art_pen_for(&wb, c) != pens[0x81]; /* cached: no new pen */
+    fails += obtained != before;
+    for (i = 0; i < 4096; i++) { c[0] = (UBYTE)((i & 15) << 4); c[1] = (UBYTE)(i >> 4 & 0xF0); c[2] = (UBYTE)((i >> 8) << 4); art_pen_for(&wb, c); }
+    fails += art_nobt > ART_MAX_PENS;  /* cap holds; the rest map to existing colours */
+    fails += art_pens_moved(&wb);      /* nothing changed yet */
+    palette[pens[0x81]] ^= 0x10;       /* another program rewrites a pen the bitmaps use */
+    fails += !art_pens_moved(&wb);
+    return fails;
+}
+''' % fn
+    with tempfile.TemporaryDirectory() as d:
+        c, exe = os.path.join(d, 't.c'), os.path.join(d, 't')
+        open(c, 'w').write(test)
+        subprocess.run(['cc', '-Wall', '-Wno-unused-variable', '-Wno-unused-function', '-o', exe, c], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0, '%d pen table failures' % r.returncode
+    print('[OK] art_pen_for: grey ramp 32 shades (error <= 7), 128 pen cap, changed pen colour detected')
+
+
 rom_check()
 sysiclass_rom_check()
 gtype_check()
 scale_check()
+lut_check()
