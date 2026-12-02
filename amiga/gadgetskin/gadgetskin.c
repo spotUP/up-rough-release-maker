@@ -385,7 +385,7 @@ struct Cached {
     struct Art *art;
     struct ColorMap *cm; /* screen identity; pens in the bitmap belong to it */
     struct BitMap *bm;
-    UWORD frame;
+    ULONG state; /* imp_State: the stock ring can differ per state */
     WORD w, h;
 };
 #define NCACHE 48 /* 9 images x 3 states x a few sizes; shortcut: round-robin eviction, LRU if sizes thrash */
@@ -460,9 +460,49 @@ static ULONG call_orig(struct IClass *cl, Object *o, Msg msg);
 
 /*
  * V40 border and title bar images draw the window's frame lines in their own outer pixel ring
- * (right border column edges, title bar bottom row), so the stock image is drawn first and the art
- * fills only the box inset by 1 pixel; art over the whole box erased the window borders.
+ * (right border column edges, title bar bottom row), so art fills only the box inset by 1 pixel;
+ * art over the whole box erased the window borders. The ring comes from a fresh sysiclass image:
+ * the one Intuition passes was pre-rendered at OM_NEW and cached per screen, so it keeps the
+ * SHINE/SHADOW pens from before apply_pens() (black title bar bottom line, white size gadget top
+ * on a dark skin). Call under art_sem; NULL on no memory.
  */
+static struct BitMap *render_box(struct IClass *cl, struct Art *a, struct impDraw *m, WORD w, WORD h,
+                                 struct Screen *scr, struct BitMap *friend)
+{
+    struct BitMap *bm, *art;
+    struct DrawInfo *dri;
+    struct RastPort trp;
+    struct impDraw d = *m;
+    Object *fresh = NULL;
+
+    if (!(art = render(a, frame_for(m->imp_State, a->frames), w - 2, h - 2, scr, friend)))
+        return NULL;
+    if ((bm = AllocBitMap(w, h, GetBitMapAttr(friend, BMA_DEPTH), BMF_MINPLANES, friend)) &&
+        (dri = GetScreenDrawInfo(scr))) {
+        fresh = NewObject(NULL, (UBYTE *)"sysiclass", SYSIA_DrawInfo, (ULONG)dri, SYSIA_Which, (ULONG)a->which,
+                          SYSIA_Size, (ULONG)((scr->Flags & SCREENHIRES) ? SYSISIZE_MEDRES : SYSISIZE_LOWRES),
+                          IA_Width, (ULONG)w, IA_Height, (ULONG)h, TAG_END);
+        if (fresh) {
+            InitRastPort(&trp);
+            trp.BitMap = bm;
+            d.imp_RPort = &trp;
+            d.imp_Offset.X = -((struct Image *)fresh)->LeftEdge;
+            d.imp_Offset.Y = -((struct Image *)fresh)->TopEdge;
+            d.imp_DrInfo = dri;
+            call_orig(cl, fresh, (Msg)&d); /* stock look, bypassing skin_dispatch */
+            BltBitMap(art, 0, 0, bm, 1, 1, w - 2, h - 2, 0xC0, 0xFF, NULL);
+            DisposeObject(fresh);
+        }
+        FreeScreenDrawInfo(scr, dri);
+    }
+    FreeBitMap(art);
+    if (bm && !fresh) {
+        FreeBitMap(bm);
+        bm = NULL;
+    }
+    return bm;
+}
+
 static BOOL draw_art(struct IClass *cl, Object *o, struct impDraw *m, struct Art *a)
 {
     struct Image *im = (struct Image *)o;
@@ -472,7 +512,7 @@ static BOOL draw_art(struct IClass *cl, Object *o, struct impDraw *m, struct Art
     WORD w = im->Width, h = im->Height;
     struct Screen *scr;
     struct Cached *c = NULL;
-    UWORD frame, i;
+    UWORD i;
 
     if (m->MethodID == IM_DRAWFRAME && m->imp_Dimensions.Width > 0 && m->imp_Dimensions.Height > 0) {
         w = m->imp_Dimensions.Width;
@@ -480,29 +520,26 @@ static BOOL draw_art(struct IClass *cl, Object *o, struct impDraw *m, struct Art
     }
     if (!rp || !rp->BitMap || w <= 2 || h <= 2 || !(scr = screen_of(rp)))
         return FALSE;
-    frame = frame_for(m->imp_State, a->frames);
 
     ObtainSemaphore(&art_sem);
     for (i = 0; i < NCACHE; i++)
-        if (cache[i].bm && cache[i].art == a && cache[i].frame == frame && cache[i].w == w && cache[i].h == h &&
-            cache[i].cm == scr->ViewPort.ColorMap) {
+        if (cache[i].bm && cache[i].art == a && cache[i].state == m->imp_State && cache[i].w == w &&
+            cache[i].h == h && cache[i].cm == scr->ViewPort.ColorMap) {
             c = &cache[i];
             break;
         }
     if (!c) {
-        struct BitMap *bm = render(a, frame, w - 2, h - 2, scr, rp->BitMap);
+        struct BitMap *bm = render_box(cl, a, m, w, h, scr, rp->BitMap);
         if (bm) {
             c = &cache[cache_next];
             cache_next = (cache_next + 1) % NCACHE;
             if (c->bm)
                 FreeBitMap(c->bm);
-            c->art = a; c->cm = scr->ViewPort.ColorMap; c->bm = bm; c->frame = frame; c->w = w; c->h = h;
+            c->art = a; c->cm = scr->ViewPort.ColorMap; c->bm = bm; c->state = m->imp_State; c->w = w; c->h = h;
         }
     }
-    if (c) {
-        call_orig(cl, o, (Msg)m);
-        BltBitMapRastPort(c->bm, 0, 0, rp, x + 1, y + 1, w - 2, h - 2, 0xC0);
-    }
+    if (c)
+        BltBitMapRastPort(c->bm, 0, 0, rp, x, y, w, h, 0xC0);
     ReleaseSemaphore(&art_sem);
     return c != NULL;
 }
@@ -654,6 +691,10 @@ static LONG apply_pens(void)
         dri->dri_Pens[i] = (UWORD)new_pens[i]; /* the screen's own DrawInfo: Intuition reads these pens */
     }
     FreeScreenDrawInfo(pen_scr, dri);
+    /* bitmaps cached since the screen opened carry its stock frame pens in their ring */
+    ObtainSemaphore(&art_sem);
+    cache_flush(TRUE);
+    ReleaseSemaphore(&art_sem);
     refresh_frames(pen_scr);
     UnlockPubScreen(NULL, pen_scr);
     return set;
