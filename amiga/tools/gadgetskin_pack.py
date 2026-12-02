@@ -57,11 +57,28 @@ def pack_skin(skin_dir, out_path):
             entries.append(entry(which, *_rgb(p)))
     if not entries:
         raise SystemExit('no SysIClass*.png in %s' % skin_dir)
-    data = b'GSK1' + struct.pack('>H', len(entries)) + b''.join(entries)
+    data = b'GSK1' + struct.pack('>H', len(entries)) + b''.join(entries) + frame_pens(skin_dir)
     assert parse(data) == len(entries)
     with open(out_path, 'wb') as f:
         f.write(data)
     return len(entries)
+
+
+# DrawInfo pens Intuition V40 draws window frames and the screen bar with (TEXT, SHINE, SHADOW, FILL,
+# FILLTEXT, BACKGROUND, BARDETAIL, BARBLOCK, BARTRIM); GadgetSkin sets them so the frame matches the art.
+FRAME_PENS = (2, 3, 4, 5, 6, 7, 9, 10, 11)
+
+
+def frame_pens(skin_dir):
+    """Optional trailer 'PENS' n, then n x (dri pen index, R, G, B) from the SkinConfig; b'' if none."""
+    from morphos2prefs import PENS, skin_config  # lazy: morphos2prefs imports this module
+    cfg = os.path.join(skin_dir, 'SkinConfig')
+    if not os.path.isfile(cfg):
+        return b''
+    col, pen = skin_config(cfg)
+    out = [struct.pack('>B3B', i, *(col[pen[PENS[i]]] >> sh & 255 for sh in (16, 8, 0)))
+           for i in FRAME_PENS if PENS[i] in pen and pen[PENS[i]] in col]
+    return b'PENS' + bytes([len(out)]) + b''.join(out) if out else b''
 
 
 def parse(data):
@@ -74,6 +91,9 @@ def parse(data):
         assert 1 <= frames <= 3 and fw and h and 1 <= ncol <= 256
         p += 8 + ncol * 3 + frames * fw * h
         assert p <= len(data)
+    if data[p:p + 4] == b'PENS':
+        p += 5 + data[p + 4] * 4
+    assert p == len(data)
     return count
 
 

@@ -10,6 +10,9 @@
  * Intuition V40 creates window gadget images once per screen and caches them
  * (ROM fe0c66, screen+438), so images of an already open screen never pass
  * OM_NEW; those are matched at draw time to the system gadget rendering them.
+ * Frame: V40 draws title bars, borders and the screen bar in private code with
+ * DrawInfo pens only, so an optional PENS trailer in the file gives the skin's
+ * frame pens; they are set on the default public screen and restored on CTRL-C.
  */
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -53,6 +56,8 @@ struct Art {
 static struct Art arts[MAX_ART];
 static UWORD nart;
 static UBYTE *file_buf;
+static const UBYTE *frame_pens; /* PENS trailer: n x (dri index, R, G, B) */
+static UBYTE nframe_pens;
 /*
  * sysiclass (KS 3.1 intuition 40.85) keeps no SYSIA_Which in its instance data: OM_NEW maps
  * Which to a table index and pre-renders a bitmap, IM_DRAW only blits it. So the image type
@@ -108,6 +113,11 @@ static BOOL parse_art(UBYTE *buf, LONG len)
         a->pix = p;
         p += npix;
         nart++;
+    }
+    if (i == count && p + 5 <= end && p[0] == 'P' && p[1] == 'E' && p[2] == 'N' && p[3] == 'S' &&
+        p + 5 + p[4] * 4 <= end) {
+        nframe_pens = p[4];
+        frame_pens = p + 5;
     }
     return nart > 0;
 }
@@ -423,6 +433,74 @@ static struct IClass *find_sysiclass(void)
     return cl;
 }
 
+/* ---------- frame pens ---------- */
+
+static struct Screen *pen_scr;
+static UWORD old_pens[NUMDRIPENS];
+static LONG new_pens[NUMDRIPENS]; /* -1: untouched */
+
+static void refresh_frames(struct Screen *s)
+{
+    struct Window *w;
+    /* shortcut: Forbid, not LockIBase (no Intuition calls allowed under it); a window closing
+       while RefreshWindowFrame waits could break the walk, take a window snapshot if that shows */
+    Forbid();
+    for (w = s->FirstWindow; w; w = w->NextWindow)
+        RefreshWindowFrame(w);
+    Permit();
+}
+
+/* Sets the skin's frame pens on the default public screen (kept locked until restore). */
+static void apply_pens(void)
+{
+    struct DrawInfo *dri;
+    UWORD i;
+
+    for (i = 0; i < NUMDRIPENS; i++)
+        new_pens[i] = -1;
+    if (!nframe_pens || !(pen_scr = LockPubScreen(NULL)))
+        return;
+    if (!(dri = GetScreenDrawInfo(pen_scr))) {
+        UnlockPubScreen(NULL, pen_scr);
+        pen_scr = NULL;
+        return;
+    }
+    for (i = 0; i < nframe_pens; i++) {
+        const UBYTE *e = frame_pens + i * 4;
+        LONG pen;
+        if (e[0] >= dri->dri_NumPens || e[0] >= NUMDRIPENS || new_pens[e[0]] != -1)
+            continue;
+        pen = ObtainBestPen(pen_scr->ViewPort.ColorMap, c32(e[1]), c32(e[2]), c32(e[3]),
+                            OBP_Precision, PRECISION_EXACT, TAG_END);
+        if (pen == -1)
+            continue;
+        old_pens[e[0]] = dri->dri_Pens[e[0]];
+        new_pens[e[0]] = pen;
+        dri->dri_Pens[e[0]] = (UWORD)pen; /* the screen's own DrawInfo: Intuition reads these pens */
+    }
+    FreeScreenDrawInfo(pen_scr, dri);
+    refresh_frames(pen_scr);
+}
+
+static void restore_pens(void)
+{
+    struct DrawInfo *dri;
+    UWORD i;
+
+    if (!pen_scr)
+        return;
+    if ((dri = GetScreenDrawInfo(pen_scr))) {
+        for (i = 0; i < NUMDRIPENS; i++)
+            if (new_pens[i] != -1) {
+                dri->dri_Pens[i] = old_pens[i];
+                ReleasePen(pen_scr->ViewPort.ColorMap, new_pens[i]);
+            }
+        FreeScreenDrawInfo(pen_scr, dri);
+    }
+    refresh_frames(pen_scr);
+    UnlockPubScreen(NULL, pen_scr);
+}
+
 static BOOL try_remove(void)
 {
     BOOL ok = FALSE;
@@ -474,7 +552,9 @@ int main(void)
     orig_entry = sysi_class->cl_Dispatcher.h_Entry;
     sysi_class->cl_Dispatcher.h_Entry = (HOOKFUNC)(APTR)skin_dispatch;
     Permit();
-    Printf((STRPTR)"GadgetSkin: %ld gadget images from %s; CTRL-C removes\n", (LONG)nart, (ULONG)path);
+    apply_pens();
+    Printf((STRPTR)"GadgetSkin: %ld gadget images, %ld frame pens from %s; CTRL-C removes\n", (LONG)nart,
+           (LONG)nframe_pens, (ULONG)path);
 
     for (;;) {
         Wait(SIGBREAKF_CTRL_C);
@@ -482,6 +562,7 @@ int main(void)
             break;
         PutStr("GadgetSkin: another patch sits on top of sysiclass; remove it first\n");
     }
+    restore_pens();
     PutStr("GadgetSkin: removed\n");
     rc = RETURN_OK;
 
