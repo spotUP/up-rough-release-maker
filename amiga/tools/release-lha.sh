@@ -29,8 +29,10 @@ done
 [ -f "$U/dist/UP-MCC/Install-UP-MCC" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first" >&2; exit 1; }
 [ -x "$A/gadgetskin/GadgetSkin" ] || { echo "no $A/gadgetskin/GadgetSkin: make -C amiga/gadgetskin first" >&2; exit 1; }
 
-# OpenMUI (no-keyfile MUI replacement) ships as the upstream release archive, verified by hash.
-OPENMUI_SHA=3fe44bca5aa1d34eb56048b870bf7c20074f918091a25315782eb3c9a68a28e5
+# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to the upterm-ports rebuild
+# up-opmui-20261202.lha (openmui 2b2784ec); until it is published the gh fallback below serves the
+# older v1.0 archive and fails this check: copy the rebuild to amiga/build/openmui/up-opmui.lha.
+OPENMUI_SHA=1ca0b91438fa0e6765feecc1bbf6c09bc2fff46108c2a32ca56862639796fabe
 OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/up-opmui.lha}"
 if [ ! -f "$OPENMUI_LHA" ]; then
   command -v gh >/dev/null || { echo "no $OPENMUI_LHA and gh not found" >&2; exit 1; }
