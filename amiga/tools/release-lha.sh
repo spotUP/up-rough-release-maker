@@ -29,15 +29,16 @@ done
 [ -f "$U/dist/UP-MCC/Install-UP-MCC" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first" >&2; exit 1; }
 [ -x "$A/gadgetskin/GadgetSkin" ] || { echo "no $A/gadgetskin/GadgetSkin: make -C amiga/gadgetskin first" >&2; exit 1; }
 
-# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to the upterm-ports rebuild
-# up-opmui-20261202.lha (openmui 2b2784ec); until it is published the gh fallback below serves the
-# older v1.0 archive and fails this check: copy the rebuild to amiga/build/openmui/up-opmui.lha.
-OPENMUI_SHA=1ca0b91438fa0e6765feecc1bbf6c09bc2fff46108c2a32ca56862639796fabe
-OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/up-opmui.lha}"
+# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261203
+# (d69e4e0f: upstream main + Up Rough themes + live global prefs + the Use crash fix, UP-*.mcc bundled).
+OPENMUI_TAG=up-release-20261203
+OPENMUI_ASSET=OpenMUI-1.1b3-2026.12.03-amigaos3-m68k.lha
+OPENMUI_SHA=0b8f41a1ddc49613cbb4305247a1edb6e445d168796b7131e47df372eba9c908
+OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/$OPENMUI_ASSET}"
 if [ ! -f "$OPENMUI_LHA" ]; then
   command -v gh >/dev/null || { echo "no $OPENMUI_LHA and gh not found" >&2; exit 1; }
   mkdir -p "$(dirname "$OPENMUI_LHA")"
-  gh release download v1.0 -R creep-ltx/openmui -p up-opmui.lha -O "$OPENMUI_LHA"
+  gh release download "$OPENMUI_TAG" -R spotUP/openmui -p "$OPENMUI_ASSET" -O "$OPENMUI_LHA"
 fi
 [ "$(shasum -a 256 "$OPENMUI_LHA" | cut -d' ' -f1)" = "$OPENMUI_SHA" ] || { echo "$OPENMUI_LHA: sha256 mismatch (pinned $OPENMUI_SHA)" >&2; exit 1; }
 
@@ -58,8 +59,8 @@ cp "$A/tools/Install-Up-Rough-Theme" "$R/"
 cp "$A/README.md" "$D/README"
 OM=$(mktemp -d "$STAGE/om.XXXXXX")
 (cd "$OM" && lha -xq "$OPENMUI_LHA")
-[ -f "$OM/UP-OPMUI/OpenMUI/Install" ] && [ -f "$OM/UP-OPMUI/OpenMUI/LICENSE" ] || { echo "OpenMUI archive layout unexpected" >&2; exit 1; }
-cp -R "$OM/UP-OPMUI/OpenMUI" "$D/OpenMUI"
+[ -f "$OM/OpenMUI/Install" ] && [ -f "$OM/OpenMUI/LICENSE" ] || { echo "OpenMUI archive layout unexpected" >&2; exit 1; }
+cp -R "$OM/OpenMUI" "$D/OpenMUI"
 # The OpenMUI archive bundles older UP- classes that its Install copies to LIBS:MUI; ship ours instead
 for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
   n=$(basename "$f")
