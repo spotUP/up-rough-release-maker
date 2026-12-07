@@ -14,7 +14,7 @@ IMG = {0x37: "background", 0x38: "background", 0x95: "background", 0x54: "backgr
        0x39: "surface_raised", 0x3d: "surface_raised", 0x3c: "surface", 0x5b: "surface",  # button, popup, prop, slider
        0x3a: "surface", 0x96: "surface", 0x3b: "surface", 0x5a: "background",             # list, readlist, text, framed
        0x3e: "surface_pressed", 0x3f: "surface_hover", 0x40: "accent", 0x41: "accent",    # selected, list cursor/select/selcur
-       0x5c: "accent",                                                                    # slider knob
+       0x5c: "surface_hover",                                                             # slider knob (numeric field fill: text stays readable)
        0x84: "surface", 0x86: "surface_raised"}                                           # string background, active
 PEN = {0x85: "text", 0x87: "text", 0x400: "accent", 0x401: "accent", 0x402: "accent_text",  # string text/cursor/marked
        0x8f: "focus_ring"}                                                                 # active object
@@ -30,7 +30,8 @@ THEME_ID = 0x516
 # Theme-file ids: 0x514 MUICFG_Frame_OutlineColor, 0x517 MUICFG_Background_Hover (OpenMUI configdata.h).
 OUTLINE, HOVER = 0x514, 0x517
 # MPEN_* order 0x50c-0x513: shine, halfshine, background, halfshadow, shadow, text, fill, mark
-MPEN = ["surface_hover", "surface_raised", "background", "divider", "frame", "text", "accent", "accent_text"]
+# shine = text_muted: MUI draws group frame titles (GroupTitle_Color HILITE) in MPEN_SHINE, rectangle.c rect_title
+MPEN = ["text_muted", "surface_raised", "background", "divider", "frame", "text", "accent", "accent_text"]
 # MUICFG_Frame_* -> radius token (button/image button/prop/slider/knob small, text/string/lists/popup medium, group/virtual/gauge large)
 FRAMES = {0x2b: "radius", 0x2c: "radius", 0x2d: "radius_small", 0x2e: "radius_small", 0x2f: "radius_small", 0x30: "radius_small",
           0x31: "radius_small", 0x32: "radius_small", 0x33: "radius_large", 0x34: "radius", 0x35: "radius_large", 0x36: "radius_small", 0x90: "radius_small"}
@@ -53,8 +54,10 @@ def rec_str(cid, s):
     return struct.pack(">LL", cid, len(s)) + s
 
 
-def frame_spec(r, sp):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
+def frame_spec(r, sp, group=False):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
     f = lambda n: "0123456789abcdef"[min(int(n), 15)]
+    if group:   # group/virtual frames: full spacing on every side, the top inset is the title clearance
+        return "b0" + f(sp) * 4 + f(r) + "1"
     return "b0" + f(sp // 2) * 2 + f(sp // 4) * 2 + f(r) + "1"
 
 
@@ -64,8 +67,8 @@ def theme_records(t):
     for i, k in enumerate(MPEN):
         rec += rec_str(0x50c + i, "r" + px(k))
     for cid, k in FRAMES.items():
-        rec += rec_str(cid, frame_spec(int(t[k]), int(t["spacing"])))
-    rec += rec_str(OUTLINE, "r" + px("surface_raised"))   # buttons: outline = button surface, only the flat rounded fill shows
+        rec += rec_str(cid, frame_spec(int(t[k]), int(t["spacing"]), cid in (0x33, 0x35)))
+    rec += rec_str(OUTLINE, "r" + px("track"))   # outline = track: checkboxes and string fields need a visible edge on the window background
     rec += rec_str(HOVER, "2:r" + px("surface_hover"))
     for cid, sz in FONTS.items():
         rec += rec_str(cid, "Inter/%d" % sz)   # MUI spec "<family>/<size>": muimaster appends ".font" itself (font.c zune_font_get)
@@ -117,7 +120,7 @@ def check(data):
     ids = parse(data)
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
     assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
-    assert ids[OUTLINE] == ids[0x39].replace(b"2:", b"") and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
+    assert ids[OUTLINE][:1] == b"r" and ids[0x33][2:6] == b"8888" and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
     assert ids[0x1e] == b"Inter/13\0" and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
     return ids
 
