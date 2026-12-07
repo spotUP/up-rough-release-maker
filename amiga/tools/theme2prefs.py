@@ -50,12 +50,17 @@ OUTLINE, HOVER = 0x514, 0x517
 # MPEN_* order 0x50c-0x513: shine, halfshine, background, halfshadow, shadow, text, fill, mark
 # shine = text_muted: MUI draws group frame titles (GroupTitle_Color HILITE) in MPEN_SHINE, rectangle.c rect_title
 MPEN = ["text_muted", "surface_raised", "background", "divider", "frame", "text", "accent", "accent_text"]
-# MUICFG_Frame_* -> radius token (button/image button/prop/slider/knob small, text/string/lists/popup medium, group/virtual/gauge large)
-FRAMES = {0x2b: "radius", 0x2c: "radius", 0x2d: "radius_small", 0x2e: "radius_small", 0x2f: "radius_small", 0x30: "radius_small",
-          0x31: "radius_small", 0x32: "radius_small", 0x33: "radius_large", 0x34: "radius", 0x35: "radius_large", 0x36: "radius_small", 0x90: "radius_small"}
+# MUICFG_Frame_* -> (L R T B inner spacing, radius token). OpenMUI adds 2 per side for type b itself (frame.c), so these
+# are the up-mcc 13-tier sizes minus 2 (owner 2026-12-07: MUI apps match Release Dropper/Selecta; design: openmui-work-4d spacing-design.md):
+# button/popup 30 tall, pad_x 10 (up_metrics.c:38-47); string/text 30 tall, pad 8 + outline (map/mui_aa.c:546-551); lists pad 10/4
+# (up_metrics.c:100-101); prop/gauge/slider/virtual unpadded; knob ~ slider hit 16; group = nested card pad 12 (mui_aa.c:308-315).
+FRAMES = {0x2b: ("8867", "radius"), 0x34: ("8867", "radius"), 0x2c: ("1111", "radius_small"), 0x2d: ("7767", "radius"),
+          0x2e: ("7767", "radius"), 0x2f: ("8822", "radius_small"), 0x30: ("8822", "radius_small"), 0x31: ("0000", "radius_small"),
+          0x32: ("0000", "radius_small"), 0x36: ("0000", "radius_small"), 0x90: ("2200", "radius_small"), 0x33: ("group", "radius_large"),
+          0x35: ("0000", "radius_large")}
 # shortcut: the theme files carry no font tokens; sizes follow up_font_px tiers (13 normal at 600 rows), so Inter.font needs 11 13 15 17. Upgrade when themes get font tokens.
 FONTS = {0x1e: 13, 0x1f: 13, 0x20: 11, 0x22: 15, 0x23: 17, 0x80: 13, 0x88: 11}   # normal list tiny title big button knob
-SPACING = {0x07: "spacing", 0x08: "tile_pad", 0x01: "spacing", 0x02: "spacing", 0x03: "tile_pad", 0x04: "tile_pad"}  # group h/v, window l/r/t/b
+SPACING = {0x07: "spacing", 0x08: "spacing", 0x01: "spacing", 0x02: "spacing", 0x03: "spacing", 0x04: "spacing", 0x0b: "spacing"}  # group h/v, window l/r/t/b, list row leading (row_h = font + 8, up_metrics.c:99)
 
 
 def read_theme(theme_text):
@@ -72,11 +77,11 @@ def rec_str(cid, s):
     return struct.pack(">LL", cid, len(s)) + s
 
 
-def frame_spec(r, sp, group=False):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
+def frame_spec(inset, r, sp):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
     f = lambda n: "0123456789abcdef"[min(int(n), 15)]
-    if group:   # group/virtual frames: full spacing on every side, the top inset is the title clearance
-        return "b0" + f(sp) * 4 + f(r) + "1"
-    return "b0" + f(sp // 2) * 2 + f(sp // 4) * 2 + f(r) + "1"
+    if inset == "group":   # nested card pad = spacing * 3 / 2, less OpenMUI's own 2
+        inset = f(sp * 3 // 2 - 2) * 4
+    return "b0" + inset + f(r) + "1"
 
 
 def theme_records(t):
@@ -84,8 +89,8 @@ def theme_records(t):
     rec = b""
     for i, k in enumerate(MPEN):
         rec += rec_str(0x50c + i, "r" + px(k))
-    for cid, k in FRAMES.items():
-        rec += rec_str(cid, frame_spec(int(t[k]), int(t["spacing"]), cid in (0x33, 0x35)))
+    for cid, (inset, k) in FRAMES.items():
+        rec += rec_str(cid, frame_spec(inset, int(t[k]), int(t["spacing"])))
     rec += rec_str(OUTLINE, "r" + px("track"))   # outline = track: checkboxes and string fields need a visible edge on the window background
     rec += rec_str(HOVER, "2:r" + px(face_key(t, HOVER, "surface_hover")))
     for cid, sz in FONTS.items():
@@ -138,7 +143,7 @@ def check(data):
     ids = parse(data)
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
     assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
-    assert ids[OUTLINE][:1] == b"r" and ids[0x33][2:6] == b"8888" and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
+    assert ids[OUTLINE][:1] == b"r" and ids[0x33][2:6] == b"aaaa" and ids[0x2b][:6] == b"b08867" and ids[0x2b].endswith(b"1\0")
     rgb = lambda i: int(ids[i][3:9], 16)
     assert max(abs((rgb(0x39) >> s & 255) - (rgb(0x37) >> s & 255)) for s in (0, 8, 16)) >= STEP, "button face lost on the window"
     assert ids[0x1e] == b"Inter/13\0" and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
