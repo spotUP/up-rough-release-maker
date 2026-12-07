@@ -26,12 +26,15 @@ $P exec "avail flush >NIL:" >/dev/null 2>&1
 for f in "$U"/UP-*.mcc; do $P put "$f" "MUI:Libs/mui/$(basename "$f")" >/dev/null || { echo "put fail $f"; fail=1; }; done
 $P put "$U/up-mcc.library" VTCX:ixp6/up-mcc.library >/dev/null || { echo "put fail up-mcc.library"; fail=1; }
 for t in Dark Light; do for d in ENVARC:UP-MCC ENV:UP-MCC; do $P put "$U/dist/UP-MCC/Themes/$t.theme" "$d/$t.theme" >/dev/null; done; done
-# OpenMUI theme files (visible names "Up Rough Dark/Light"); needs the Themes drawer in both ENVARC: and ENV:
+# OpenMUI theme files (visible names "Up Rough Dark/Light" and their "Lowres" variants); needs the Themes drawer in both ENVARC: and ENV:
 TH="$(mktemp -d)"
 for d in ENVARC:OpenMUI ENVARC:OpenMUI/Themes ENV:OpenMUI ENV:OpenMUI/Themes; do $P exec "makedir $d" >/dev/null 2>&1; done
 for t in Dark Light; do
   python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$U/dist/UP-MCC/Themes/$t.theme" "$TH/Up Rough $t.prefs" || { echo "theme2prefs $t failed"; fail=1; continue; }
-  for d in ENVARC:OpenMUI/Themes ENV:OpenMUI/Themes; do $P put "$TH/Up Rough $t.prefs" "$d/Up Rough $t.prefs" >/dev/null || { echo "put fail Up Rough $t.prefs"; fail=1; }; done
+  python3 "$A/tools/theme2prefs.py" --tier low --theme "Up Rough $t Lowres" "$U/dist/UP-MCC/Themes/$t.theme" "$TH/Up Rough $t Lowres.prefs" || { echo "theme2prefs $t Lowres failed"; fail=1; continue; }
+  for n in "$t" "$t Lowres"; do
+    for d in ENVARC:OpenMUI/Themes ENV:OpenMUI/Themes; do $P put "$TH/Up Rough $n.prefs" "$d/Up Rough $n.prefs" >/dev/null || { echo "put fail Up Rough $n.prefs"; fail=1; }; done
+  done
 done
 rm -rf "$TH"
 $P put "$U/dist/UP-MCC/Fonts/Inter-Regular.ttf" FONTS:Inter-Regular.ttf >/dev/null

@@ -53,8 +53,13 @@ cp -R "$U/dist/UP-MCC" "$D/UP-MCC"
 # "Up Rough Dark" with no settings of the user's own (used only when there are none). Never a full-colour global.prefs.
 R="$D/UpRoughTheme"
 mkdir -p "$R/Themes" "$R/global"
-for t in Dark Light; do python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$D/UP-MCC/Themes/$t.theme" "$R/Themes/Up Rough $t.prefs" || exit 1; done
+# "Lowres" variants (--tier low): topaz 8 and the up-mcc tight-tier sizes for native AGA/ECS screens; the installer picks one per screen.
+for t in Dark Light; do
+  python3 "$A/tools/theme2prefs.py" --theme "Up Rough $t" "$D/UP-MCC/Themes/$t.theme" "$R/Themes/Up Rough $t.prefs" || exit 1
+  python3 "$A/tools/theme2prefs.py" --tier low --theme "Up Rough $t Lowres" "$D/UP-MCC/Themes/$t.theme" "$R/Themes/Up Rough $t Lowres.prefs" || exit 1
+done
 python3 "$A/tools/theme2prefs.py" --global "Up Rough Dark" "$D/UP-MCC/Themes/Dark.theme" "$R/global/Up Rough Dark.prefs" || exit 1
+python3 "$A/tools/theme2prefs.py" --tier low --global "Up Rough Dark Lowres" "$D/UP-MCC/Themes/Dark.theme" "$R/global/Up Rough Dark Lowres.prefs" || exit 1
 cp "$A/tools/Install-Up-Rough-Theme" "$R/"
 cp "$A/README.md" "$D/README"
 OM=$(mktemp -d "$STAGE/om.XXXXXX")

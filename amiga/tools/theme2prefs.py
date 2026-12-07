@@ -4,6 +4,7 @@ stock MUI classes of every application take the UP-MCC colours with no source
 change. usage: theme2prefs.py Dark.theme > Dark.prefs
        theme2prefs.py --theme "Up Rough Dark" Dark.theme out.prefs   (OpenMUI theme file: colours + pens, frames, fonts, spacing)
        theme2prefs.py --global NAME Dark.theme out.prefs             (global.prefs as the OpenMUI preferences write it with theme NAME picked and no settings of the user's own: the theme's records + MUICFG_Theme)
+       --tier low (after --theme/--global): AGA/ECS low-res screens, topaz 8 and the up-mcc tight-tier sizes; default rtg
        theme2prefs.py --check out.prefs                              (parse back, assert the theme ids are present)
 shortcut: colours only (backgrounds, string gadget, focus ring); frame, shine/shadow
 and text pens stay the screen's, upgrade with a muimaster patch when frames must match."""
@@ -62,6 +63,18 @@ FRAMES = {0x2b: ("8867", "radius"), 0x34: ("8867", "radius"), 0x2c: ("1111", "ra
 FONTS = {0x1e: 13, 0x1f: 13, 0x20: 11, 0x22: 15, 0x23: 17, 0x80: 13, 0x88: 11}   # normal list tiny title big button knob
 SPACING = {0x07: "spacing", 0x08: "spacing", 0x01: "spacing", 0x02: "spacing", 0x03: "spacing", 0x04: "spacing", 0x0b: "spacing"}  # group h/v, window l/r/t/b, list row leading (row_h = font + 8, up_metrics.c:99)
 
+# Low tier: up-mcc's tight tier (up_metrics.c:35-36, font_px 0 at <= 256 rows, 2:1 pixels): topaz 8 (up_metrics.h:13), vertical
+# lengths in rows = up_rows(px, 512) = (px + 1) // 2 (up_metrics.c:24-28). Button/popup 12 rows = 8 + 2 * up_rows(3) (up_metrics.c:39,47),
+# so after OpenMUI's own 2 a side T/B = 0; pad_x 4 (:38) -> L/R 2. Field pad_x 8 + outline on every tier (mui_aa.c:546-551) -> 7, height 12 -> T/B 0.
+# Lists pad_x 4, pad_y up_rows(2) = 1 (up_metrics.c:100-101) -> 2/0. Radius 4 (:44), scroller/small 2 (:89), list/large 4 (:104).
+LOW_FRAMES = {0x2b: "2200", 0x34: "2200", 0x2c: "1100", 0x2d: "7700", 0x2e: "7700", 0x2f: "2200", 0x30: "2200", 0x90: "1100"}
+LOW_RADIUS = {"radius": 4, "radius_small": 2, "radius_large": 4}
+LOW_FONTS = dict.fromkeys(FONTS, 8)   # topaz 8 everywhere: the tight tier keeps the Workbench font (up_metrics.h:18)
+# group h/v: up_panel_gap sp/2 across, up_rows(sp) down (up_metrics.c:75-76); window l/r sp/2, t/b up_pad_rows(sp) (mui_aa.c:304-305);
+# list leading row_h 10 - font 8 = 2 (up_metrics.c:99)
+LOW_SPACING = {0x07: lambda sp: sp // 2, 0x08: lambda sp: (sp + 1) // 2, 0x01: lambda sp: sp // 2, 0x02: lambda sp: sp // 2,
+               0x03: lambda sp: (sp // 2 + 1) // 2, 0x04: lambda sp: (sp // 2 + 1) // 2, 0x0b: lambda sp: 2}
+
 
 def read_theme(theme_text):
     t = {}
@@ -77,37 +90,40 @@ def rec_str(cid, s):
     return struct.pack(">LL", cid, len(s)) + s
 
 
-def frame_spec(inset, r, sp):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
+def frame_spec(inset, r, sp, low=False):   # type b (rounded), state 0, L R T B inner spacing, radius, width 1; every field <= 15
     f = lambda n: "0123456789abcdef"[min(int(n), 15)]
-    if inset == "group":   # nested card pad = spacing * 3 / 2, less OpenMUI's own 2
+    if inset == "group" and low:   # nested card pad sp*3/2 = 12: half across, up_pad_rows down (mui_aa.c:302-305) -> 6/3, less 2
+        inset = f(sp * 3 // 4 - 2) * 2 + f(max((sp * 3 // 4 + 1) // 2 - 2, 0)) * 2
+    elif inset == "group":   # nested card pad = spacing * 3 / 2, less OpenMUI's own 2
         inset = f(sp * 3 // 2 - 2) * 4
     return "b0" + inset + f(r) + "1"
 
 
-def theme_records(t):
+def theme_records(t, low=False):
     px = lambda k: "%06X" % int(t[k], 16)
+    sp = int(t["spacing"])
     rec = b""
     for i, k in enumerate(MPEN):
         rec += rec_str(0x50c + i, "r" + px(k))
     for cid, (inset, k) in FRAMES.items():
-        rec += rec_str(cid, frame_spec(inset, int(t[k]), int(t["spacing"])))
+        rec += rec_str(cid, frame_spec(LOW_FRAMES.get(cid, inset), LOW_RADIUS[k], sp, True) if low else frame_spec(inset, int(t[k]), sp))
     rec += rec_str(OUTLINE, "r" + px("track"))   # outline = track: checkboxes and string fields need a visible edge on the window background
     rec += rec_str(HOVER, "2:r" + px(face_key(t, HOVER, "surface_hover")))
-    for cid, sz in FONTS.items():
-        rec += rec_str(cid, "Inter/%d" % sz)   # MUI spec "<family>/<size>": muimaster appends ".font" itself (font.c zune_font_get)
+    for cid, sz in (LOW_FONTS if low else FONTS).items():
+        rec += rec_str(cid, ("topaz/%d" if low else "Inter/%d") % sz)   # MUI spec "<family>/<size>": muimaster appends ".font" itself (font.c zune_font_get)
     for cid, k in SPACING.items():
-        rec += struct.pack(">LLL", cid, 4, int(t[k]))
+        rec += struct.pack(">LLL", cid, 4, LOW_SPACING[cid](sp) if low else int(t[k]))
     return rec
 
 
-def prefs(theme_text, extra=False):
+def prefs(theme_text, extra=False, low=False):
     t = read_theme(theme_text)
     rec = b""
     for table, lead in ((IMG, "2:r"), (PEN, "r")):
         for cid, key in sorted(table.items()):
             rec += rec_str(cid, lead + "%06X" % int(t[face_key(t, cid, key)], 16))   # KeyError: the theme lacks a colour we need
     if extra:
-        rec += theme_records(t)
+        rec += theme_records(t, low)
     return form(rec)
 
 
@@ -143,20 +159,30 @@ def check(data):
     ids = parse(data)
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
     assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
-    assert ids[OUTLINE][:1] == b"r" and ids[0x33][2:6] == b"aaaa" and ids[0x2b][:6] == b"b08867" and ids[0x2b].endswith(b"1\0")
+    low = ids[0x1e][:6] == b"topaz/"   # tier from the normal font: topaz = low tier
+    assert ids[OUTLINE][:1] == b"r" and ids[0x2b].endswith(b"1\0")
+    assert (ids[0x33][2:6], ids[0x2b][:6]) == ((b"4411", b"b02200") if low else (b"aaaa", b"b08867")), (ids[0x33], ids[0x2b])
     rgb = lambda i: int(ids[i][3:9], 16)
     assert max(abs((rgb(0x39) >> s & 255) - (rgb(0x37) >> s & 255)) for s in (0, 8, 16)) >= STEP, "button face lost on the window"
-    assert ids[0x1e] == b"Inter/13\0" and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
+    assert ids[0x1e] == (b"topaz/8\0" if low else b"Inter/13\0") and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
+    assert not low or struct.unpack(">L", ids[0x01])[0] == 4 and struct.unpack(">L", ids[0x03])[0] == 2, "low tier window inset"
     return ids
 
 
+LOW = __name__ == "__main__" and "--tier" in sys.argv
+if LOW:   # --tier low|rtg anywhere on the command line
+    i = sys.argv.index("--tier")
+    assert sys.argv[i + 1] in ("low", "rtg"), "--tier low or rtg"
+    LOW = sys.argv[i + 1] == "low"
+    del sys.argv[i:i + 2]
 if __name__ == "__main__" and sys.argv[1] == "--theme":   # --theme NAME theme-file out
-    data = prefs(open(sys.argv[3]).read(), extra=True)
+    data = prefs(open(sys.argv[3]).read(), extra=True, low=LOW)
     check(data)
     open(sys.argv[4], "wb").write(data)
-    print("theme2prefs: %s -> %s, Inter.font sizes %s" % (sys.argv[2], sys.argv[4], sorted(set(FONTS.values()))), file=sys.stderr)
+    print("theme2prefs: %s -> %s, %s sizes %s" % (sys.argv[2], sys.argv[4], "topaz.font" if LOW else "Inter.font",
+                                                 sorted(set((LOW_FONTS if LOW else FONTS).values()))), file=sys.stderr)
 elif __name__ == "__main__" and sys.argv[1] == "--global":   # --global NAME theme-file out
-    body = prefs(open(sys.argv[3]).read(), extra=True)
+    body = prefs(open(sys.argv[3]).read(), extra=True, low=LOW)
     data = form(parse_muic(body) + rec_str(THEME_ID, sys.argv[2]))
     ids = check(data)
     assert ids[THEME_ID] == sys.argv[2].encode() + b"\0"
