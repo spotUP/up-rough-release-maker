@@ -20,6 +20,23 @@ PEN = {0x85: "text", 0x87: "text", 0x400: "accent", 0x401: "accent", 0x402: "acc
        0x8f: "focus_ring"}                                                                 # active object
 
 
+# Button-family faces sit on the window background. When SURFACE_RAISED is no visible step from it (Light: EDEDF0 on F4F4F6,
+# owner rig 6 2026-12-07 "most buttons have no bg colour") every state moves down this ramp until the rest face is one.
+RAMP = ["surface_raised", "surface_hover", "surface_pressed", "divider"]
+FACES = (0x39, 0x3d, 0x3e, 0x86, 0x517)   # button, popup, selected (pressed), string active, hover (MUICFG_Background_Hover)
+STEP = 16   # largest channel difference that reads as a separate face; Dark has 30, so it keeps its colours
+
+
+def face_key(t, cid, key):
+    if cid not in FACES:
+        return key
+    near = lambda k: max(abs((int(t[k], 16) >> s & 255) - (int(t["background"], 16) >> s & 255)) for s in (0, 8, 16)) < STEP
+    n = 0
+    while near(RAMP[n]):
+        n += 1
+    return RAMP[RAMP.index(key) + n]
+
+
 def chunk(cid, body):
     return cid + struct.pack(">L", len(body)) + body + b"\0" * (len(body) & 1)
 
@@ -69,7 +86,7 @@ def theme_records(t):
     for cid, k in FRAMES.items():
         rec += rec_str(cid, frame_spec(int(t[k]), int(t["spacing"]), cid in (0x33, 0x35)))
     rec += rec_str(OUTLINE, "r" + px("track"))   # outline = track: checkboxes and string fields need a visible edge on the window background
-    rec += rec_str(HOVER, "2:r" + px("surface_hover"))
+    rec += rec_str(HOVER, "2:r" + px(face_key(t, HOVER, "surface_hover")))
     for cid, sz in FONTS.items():
         rec += rec_str(cid, "Inter/%d" % sz)   # MUI spec "<family>/<size>": muimaster appends ".font" itself (font.c zune_font_get)
     for cid, k in SPACING.items():
@@ -82,7 +99,7 @@ def prefs(theme_text, extra=False):
     rec = b""
     for table, lead in ((IMG, "2:r"), (PEN, "r")):
         for cid, key in sorted(table.items()):
-            rec += rec_str(cid, lead + "%06X" % int(t[key], 16))   # KeyError: the theme lacks a colour we need
+            rec += rec_str(cid, lead + "%06X" % int(t[face_key(t, cid, key)], 16))   # KeyError: the theme lacks a colour we need
     if extra:
         rec += theme_records(t)
     return form(rec)
@@ -121,6 +138,8 @@ def check(data):
     want = list(range(0x50c, 0x514)) + list(FRAMES) + [OUTLINE, HOVER, 0x8f] + list(FONTS) + list(SPACING)
     assert not [i for i in want if i not in ids], [hex(i) for i in want if i not in ids]
     assert ids[OUTLINE][:1] == b"r" and ids[0x33][2:6] == b"8888" and ids[0x2b][:2] == b"b0" and ids[0x2b].endswith(b"1\0")
+    rgb = lambda i: int(ids[i][3:9], 16)
+    assert max(abs((rgb(0x39) >> s & 255) - (rgb(0x37) >> s & 255)) for s in (0, 8, 16)) >= STEP, "button face lost on the window"
     assert ids[0x1e] == b"Inter/13\0" and not [i for i in FONTS if b".font" in ids[i]] and struct.unpack(">L", ids[0x07])[0] > 0
     return ids
 
