@@ -69,6 +69,11 @@ for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
 done
 # Same for its up-mcc.library: one copy in the archive, the one these classes were built with
 [ -f "$D/OpenMUI/Libs/up-mcc.library" ] && { cp "$D/UP-MCC/Libs/up-mcc.library" "$D/OpenMUI/Libs/up-mcc.library" || exit 1; }
+# And its bundled Up Rough themes (its Install copies them to ENVARC: first), so both installers lay down the same files
+for t in Dark Light; do
+  [ -f "$D/OpenMUI/Themes/OpenMUI/Up Rough $t.prefs" ] && { cp "$R/Themes/Up Rough $t.prefs" "$D/OpenMUI/Themes/OpenMUI/" || exit 1; }
+  [ -f "$D/OpenMUI/Themes/UP-MCC/$t.theme" ] && { cp "$D/UP-MCC/Themes/$t.theme" "$D/OpenMUI/Themes/UP-MCC/" || exit 1; }
+done
 # PROGDIR:Fonts: the NFO preview opens it by path on RTG screens, so nothing goes to FONTS:
 mkdir -p "$D/Fonts"
 cp -R "$A/fonts/TopazPro.font" "$A/fonts/TopazPro" "$D/Fonts/"
