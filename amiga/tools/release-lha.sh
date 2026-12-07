@@ -67,6 +67,8 @@ for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
   [ -f "$D/UP-MCC/Libs/mui/$n" ] || { echo "no UP-MCC/Libs/mui/$n to replace OpenMUI's copy" >&2; exit 1; }
   cp "$D/UP-MCC/Libs/mui/$n" "$f"
 done
+# Same for its up-mcc.library: one copy in the archive, the one these classes were built with
+[ -f "$D/OpenMUI/Libs/up-mcc.library" ] && { cp "$D/UP-MCC/Libs/up-mcc.library" "$D/OpenMUI/Libs/up-mcc.library" || exit 1; }
 # PROGDIR:Fonts: the NFO preview opens it by path on RTG screens, so nothing goes to FONTS:
 mkdir -p "$D/Fonts"
 cp -R "$A/fonts/TopazPro.font" "$A/fonts/TopazPro" "$D/Fonts/"
