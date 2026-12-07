@@ -29,11 +29,11 @@ done
 [ -f "$U/dist/UP-MCC/Install-UP-MCC" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first" >&2; exit 1; }
 [ -x "$A/gadgetskin/GadgetSkin" ] || { echo "no $A/gadgetskin/GadgetSkin: make -C amiga/gadgetskin first" >&2; exit 1; }
 
-# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261203
+# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261207
 # (d69e4e0f: upstream main + Up Rough themes + live global prefs + the Use crash fix, UP-*.mcc bundled).
-OPENMUI_TAG=up-release-20261203
-OPENMUI_ASSET=OpenMUI-1.1b3-2026.12.03-amigaos3-m68k.lha
-OPENMUI_SHA=0b8f41a1ddc49613cbb4305247a1edb6e445d168796b7131e47df372eba9c908
+OPENMUI_TAG=up-release-20261207
+OPENMUI_ASSET=OpenMUI-1.1b4-2026.12.07-amigaos3-m68k.lha
+OPENMUI_SHA=0d3997638a643591b3442f2be5c0efb4ff56b75215413a7705bbeb9ec265d404
 OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/$OPENMUI_ASSET}"
 if [ ! -f "$OPENMUI_LHA" ]; then
   command -v gh >/dev/null || { echo "no $OPENMUI_LHA and gh not found" >&2; exit 1; }
@@ -62,7 +62,9 @@ OM=$(mktemp -d "$STAGE/om.XXXXXX")
 [ -f "$OM/OpenMUI/Install" ] && [ -f "$OM/OpenMUI/LICENSE" ] || { echo "OpenMUI archive layout unexpected" >&2; exit 1; }
 cp -R "$OM/OpenMUI" "$D/OpenMUI"
 # The OpenMUI archive bundles older UP- classes that its Install copies to LIBS:MUI; ship ours instead
+# (OpenMUI 1.1b4 and later move them to OpenMUI Extras, which we do not ship: then nothing matches)
 for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
+  [ -e "$f" ] || continue
   n=$(basename "$f")
   [ -f "$D/UP-MCC/Libs/mui/$n" ] || { echo "no UP-MCC/Libs/mui/$n to replace OpenMUI's copy" >&2; exit 1; }
   cp "$D/UP-MCC/Libs/mui/$n" "$f"
