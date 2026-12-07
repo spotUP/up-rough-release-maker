@@ -10,9 +10,9 @@ and text pens stay the screen's, upgrade with a muimaster patch when frames must
 import struct, sys
 
 # MUICFG id -> ("2:" image spec or bare pen spec, theme key). Ids: libraries/mui.h / muimaster config ids.
-IMG = {0x37: "background", 0x38: "background", 0x95: "background", 0x54: "background",   # window, requester, page, register
+IMG = {0x37: "background", 0x38: "background", 0x95: "surface", 0x54: "surface",         # window, requester, page, register
        0x39: "surface_raised", 0x3d: "surface_raised", 0x3c: "surface", 0x5b: "surface",  # button, popup, prop, slider
-       0x3a: "surface", 0x96: "surface", 0x3b: "surface", 0x5a: "background",             # list, readlist, text, framed
+       0x3a: "surface", 0x96: "surface", 0x3b: "surface", 0x5a: "surface",                # list, readlist, text, framed
        0x3e: "surface_pressed", 0x3f: "surface_hover", 0x40: "accent", 0x41: "accent",    # selected, list cursor/select/selcur
        0x5c: "surface_hover",                                                             # slider knob (numeric field fill: text stays readable)
        0x84: "surface", 0x86: "surface_raised"}                                           # string background, active
@@ -20,7 +20,7 @@ PEN = {0x85: "text", 0x87: "text", 0x400: "accent", 0x401: "accent", 0x402: "acc
        0x8f: "focus_ring"}                                                                 # active object
 
 
-# Button-family faces sit on the window background. When SURFACE_RAISED is no visible step from it (Light: EDEDF0 on F4F4F6,
+# Button-family faces sit on the window background and on panels (surface). When SURFACE_RAISED is no visible step from either (Light: EDEDF0 on F4F4F6,
 # owner rig 6 2026-12-07 "most buttons have no bg colour") every state moves down this ramp until the rest face is one.
 RAMP = ["surface_raised", "surface_hover", "surface_pressed", "divider"]
 FACES = (0x39, 0x3d, 0x3e, 0x86, 0x517)   # button, popup, selected (pressed), string active, hover (MUICFG_Background_Hover)
@@ -30,7 +30,8 @@ STEP = 16   # largest channel difference that reads as a separate face; Dark has
 def face_key(t, cid, key):
     if cid not in FACES:
         return key
-    near = lambda k: max(abs((int(t[k], 16) >> s & 255) - (int(t["background"], 16) >> s & 255)) for s in (0, 8, 16)) < STEP
+    diff = lambda k, fill: max(abs((int(t[k], 16) >> s & 255) - (int(t[fill], 16) >> s & 255)) for s in (0, 8, 16))
+    near = lambda k: min(diff(k, "background"), diff(k, "surface")) < STEP   # faces sit on windows and on panels
     n = 0
     while near(RAMP[n]):
         n += 1
