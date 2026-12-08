@@ -31,9 +31,9 @@ done
 
 # OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261207
 # (d69e4e0f: upstream main + Up Rough themes + live global prefs + the Use crash fix, UP-*.mcc bundled).
-OPENMUI_TAG=up-release-20261207
-OPENMUI_ASSET=OpenMUI-1.1b4-2026.12.07-amigaos3-m68k.lha
-OPENMUI_SHA=0d3997638a643591b3442f2be5c0efb4ff56b75215413a7705bbeb9ec265d404
+OPENMUI_TAG=up-release-20261208
+OPENMUI_ASSET=OpenMUI-1.1b4-2026.12.08-amigaos3-m68k.lha
+OPENMUI_SHA=e27be3d7e3219be49251d8c8f195adc7d054aa7675a26b9e91f0fca450588f1c
 OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/$OPENMUI_ASSET}"
 if [ ! -f "$OPENMUI_LHA" ]; then
   command -v gh >/dev/null || { echo "no $OPENMUI_LHA and gh not found" >&2; exit 1; }
