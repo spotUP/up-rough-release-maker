@@ -10,7 +10,7 @@
 #     ReleaseDropper/Fonts/          (Topaz Pro 16 bitmap font for the NFO preview on RTG screens, from amiga/fonts, with its MIT LICENSE)
 #     ReleaseDropper/UP-MCC/GadgetSkin/ (amiga/gadgetskin/GadgetSkin, its SYS:WBStartup start icon, the .gsk packer; no skin)
 #     ReleaseDropper/README, INSTALL.txt
-# OpenMUI: OPENMUI_LHA=<path> or a cached `gh release download` into amiga/build/openmui, sha256 pinned below.
+# OpenMUI: OPENMUI_LHA=<path> or a cached `gh release download` into amiga/build/openmui/<tag>, sha256 pinned below.
 # Builds nothing: build packer-cli and up_mcc_dist first. Keys never go to public CI,
 # so the private archive is made here only.
 set -euo pipefail
@@ -29,12 +29,12 @@ done
 [ -f "$U/dist/UP-MCC/Install-UP-MCC" ] || { echo "no $U/dist/UP-MCC: build up_mcc_dist first" >&2; exit 1; }
 [ -x "$A/gadgetskin/GadgetSkin" ] || { echo "no $A/gadgetskin/GadgetSkin: make -C amiga/gadgetskin first" >&2; exit 1; }
 
-# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261207
-# (d69e4e0f: upstream main + Up Rough themes + live global prefs + the Use crash fix, UP-*.mcc bundled).
-OPENMUI_TAG=up-release-20261208
+# OpenMUI (no-keyfile MUI replacement), verified by hash. Pinned to spotUP/openmui release up-release-20261208b
+# (d5733f65: up-release-20261208 + d77b9a7b, the Prefs Test/Use Guru #80000004 fix when a config change closes windows).
+OPENMUI_TAG=up-release-20261208b
 OPENMUI_ASSET=OpenMUI-1.1b4-2026.12.08-amigaos3-m68k.lha
-OPENMUI_SHA=e27be3d7e3219be49251d8c8f195adc7d054aa7675a26b9e91f0fca450588f1c
-OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/$OPENMUI_ASSET}"
+OPENMUI_SHA=08eb013a3bce728f88352a17ec35efbd8a48f6ef630c50cc16409def08bf5b8b
+OPENMUI_LHA="${OPENMUI_LHA:-$A/build/openmui/$OPENMUI_TAG/$OPENMUI_ASSET}"  # per tag: releases reuse asset names
 if [ ! -f "$OPENMUI_LHA" ]; then
   command -v gh >/dev/null || { echo "no $OPENMUI_LHA and gh not found" >&2; exit 1; }
   mkdir -p "$(dirname "$OPENMUI_LHA")"
