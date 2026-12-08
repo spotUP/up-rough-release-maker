@@ -25,7 +25,7 @@ sleep 2
 $P exec "avail flush >NIL:" >/dev/null 2>&1
 for f in "$U"/UP-*.mcc; do $P put "$f" "MUI:Libs/mui/$(basename "$f")" >/dev/null || { echo "put fail $f"; fail=1; }; done
 $P put "$U/up-mcc.library" VTCX:ixp6/up-mcc.library >/dev/null || { echo "put fail up-mcc.library"; fail=1; }
-for t in Dark Light; do for d in ENVARC:UP-MCC ENV:UP-MCC; do $P put "$U/dist/UP-MCC/Themes/$t.theme" "$d/$t.theme" >/dev/null; done; done
+for t in Dark Light; do for d in ENVARC:UP-MCC ENV:UP-MCC; do $P put "$U/dist/UP-MCC/Themes/$t.theme" "$d/$t.theme" >/dev/null || { echo "put fail $d/$t.theme"; fail=1; }; done; done
 # OpenMUI theme files (visible names "Up Rough Dark/Light" and their "Lowres" variants); needs the Themes drawer in both ENVARC: and ENV:
 TH="$(mktemp -d)"
 for d in ENVARC:OpenMUI ENVARC:OpenMUI/Themes ENV:OpenMUI ENV:OpenMUI/Themes; do $P exec "makedir $d" >/dev/null 2>&1; done
