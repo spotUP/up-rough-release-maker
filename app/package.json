@@ -1,6 +1,6 @@
 {
   "name": "release-dropper",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Renderer and shared code for Release Dropper (the Tauri app in ../tauri loads the compiled renderer)",
   "private": true,
   "homepage": "https://github.com/spotUP/makerelease",
