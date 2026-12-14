@@ -585,7 +585,7 @@ typedef struct {
     rp_rtab rows;
     const char *titles[SHELL_TABLE_COLS];
     UP_ListColumns cols;
-    Object *list, *group, *add, *remove, *up, *down;
+    Object *list, *list_group, *group, *add, *remove, *up, *down;
     Object *field[SHELL_TABLE_COLS];             /* made by shell_table_new unless the caller set it first */
     Object *box[SHELL_TABLE_COLS];               /* what the edit row shows for the column; NULL = the field */
     long cur;                                    /* the row whose cells the fields hold; -1 none */
@@ -655,11 +655,14 @@ static void shell_table_new(shell_table *t, int ncols, const char *const *titles
     tags[n].ti_Tag = TAG_DONE;
     tags[0].ti_Tag = MUIA_Group_Horiz;
     tags[0].ti_Data = (ULONG)TRUE;
-    t->list = MUI_NewObject((char *)"UP-List.mcc", UPA_List_CellHook, (ULONG)&t->hook, UPA_List_Columns, (ULONG)&t->cols, UPA_List_Title, (ULONG)TRUE,
-                            UPA_List_MaxRows, 3UL,
-                            UPA_List_Count, 3UL /* height from the row count at open, set to the real count after open */,
-                            UPA_List_Active, (ULONG)-1, TAG_DONE);
-    t->group = MUI_NewObject((char *)MUIC_Group, MUIA_Group_Child, (ULONG)t->list, MUIA_Group_Child,
+    {
+        /* UP_NewList pairs the list with a scroller that shows once the rows pass the 3 the list is tall */
+        struct TagItem lt[] = {{UPA_List_CellHook, (ULONG)&t->hook}, {UPA_List_Columns, (ULONG)&t->cols}, {UPA_List_Title, (ULONG)TRUE},
+                               {UPA_List_MaxRows, 3UL}, {UPA_List_Count, 0UL}, {UPA_List_Active, (ULONG)-1}, {TAG_DONE, 0}};
+        t->list_group = UP_NewList(lt, &t->list);
+    }
+    if (t->list_group == NULL) t->list = NULL;
+    t->group = MUI_NewObject((char *)MUIC_Group, MUIA_Group_Child, (ULONG)t->list_group, MUIA_Group_Child,
                              (ULONG)MUI_NewObjectA((char *)MUIC_Group, tags),
                              TAG_DONE);
 }
@@ -2359,8 +2362,7 @@ static int shell_main(void) {
     warn_text = shell_label("", UPV_Text_Tone_Normal);
     *(void **)&g_preview_hook.h_Entry = (void *)rp_preview_row_tramp;
     preview_list = MUI_NewObject((char *)"UP-List.mcc", UPA_List_RowHook, (ULONG)&g_preview_hook, UPA_List_NoSelect,
-                                 (ULONG)TRUE, UPA_List_MaxRows, 8UL,
-                                 UPA_List_Count, 6UL, /* the list asks its height from the row count at open: start at 6 rows, emptied after open */
+                                 (ULONG)TRUE, UPA_List_MaxRows, 6UL, /* 6 rows fit the page in an 800x600 screen */
                                  TAG_DONE);
     warn_row = (warn_text && flatten_btn) ? shell_row(warn_text, flatten_btn) : NULL;
     g_gauge = MUI_NewObject((char *)"UP-Progress.mcc", UPA_Progress_Value, 0UL, UPA_Progress_Max, 100UL, MUIA_ShowMe, (ULONG)FALSE, MUIA_FixWidth, 160UL, UPA_Progress_FillHeight, (ULONG)TRUE, TAG_DONE); /* own the whole row box so status glyphs do not linger above or below the track */
