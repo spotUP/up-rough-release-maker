@@ -658,7 +658,7 @@ static void shell_table_new(shell_table *t, int ncols, const char *const *titles
     {
         /* UP_NewList pairs the list with a scroller that shows once the rows pass the 3 the list is tall */
         struct TagItem lt[] = {{UPA_List_CellHook, (ULONG)&t->hook}, {UPA_List_Columns, (ULONG)&t->cols}, {UPA_List_Title, (ULONG)TRUE},
-                               {UPA_List_MaxRows, 3UL}, {UPA_List_Count, 0UL}, {UPA_List_Active, (ULONG)-1}, {TAG_DONE, 0}};
+                               {UPA_List_PlainColumns, (ULONG)TRUE}, {UPA_List_MaxRows, 3UL}, {UPA_List_Count, 0UL}, {UPA_List_Active, (ULONG)-1}, {TAG_DONE, 0}};
         t->list_group = UP_NewList(lt, &t->list);
     }
     if (t->list_group == NULL) t->list = NULL;
