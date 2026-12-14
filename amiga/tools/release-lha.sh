@@ -66,6 +66,13 @@ OM=$(mktemp -d "$STAGE/om.XXXXXX")
 (cd "$OM" && lha -xq "$OPENMUI_LHA")
 [ -f "$OM/OpenMUI/Install" ] && [ -f "$OM/OpenMUI/LICENSE" ] || { echo "OpenMUI archive layout unexpected" >&2; exit 1; }
 cp -R "$OM/OpenMUI" "$D/OpenMUI"
+# Workbench icons: OpenMUI's own drawer icon for the three install drawers, Installer project icons for our two scripts
+[ -f "$OM/OpenMUI.info" ] || { echo "OpenMUI archive has no OpenMUI.info drawer icon" >&2; exit 1; }
+for d in OpenMUI UP-MCC UpRoughTheme; do cp "$OM/OpenMUI.info" "$D/$d.info"; done
+for s in UP-MCC/Install-UP-MCC:UP-MCC UpRoughTheme/Install-Up-Rough-Theme:Up-Rough-Theme; do
+  python3 "$A/tools/mkicon.py" "$ROOT/tauri/src-tauri/icons/icon.svg" "$D/${s%%:*}.info" --stack 16384 \
+    --default-tool installer --tooltype MINUSER=NOVICE --tooltype "APPNAME=${s##*:}" --tooltype "LOGFILE=RAM:Install-${s##*:}.log"
+done
 # The OpenMUI archive bundles older UP- classes that its Install copies to LIBS:MUI; ship ours instead
 # (OpenMUI 1.1b4 and later move them to OpenMUI Extras, which we do not ship: then nothing matches)
 for f in "$D/OpenMUI/Libs/MUI"/UP-*; do
