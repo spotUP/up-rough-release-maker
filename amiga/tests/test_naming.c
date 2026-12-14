@@ -55,6 +55,15 @@ int main(void) {
         CHECK_STR(near[0], "A1");
         CHECK_STR(near[7], "A8");
     }
+    { /* a corrected code clears the stale "Code must be exactly N" status line */
+        char msg[64];
+        rp_code_length_msg(4, msg, sizeof(msg));
+        CHECK_STR(msg, "Code must be exactly 4 letters or digits.");
+        if (rp_code_length_msg_stale(msg, "AB12", 4) != 1) { printf("FAIL %d: corrected code not stale\n", __LINE__); failures++; }
+        if (rp_code_length_msg_stale(msg, "AB1", 4) != 0) { printf("FAIL %d: short code stale\n", __LINE__); failures++; }
+        if (rp_code_length_msg_stale("Built DM-AB12.lha", "AB12", 4) != 0) { printf("FAIL %d: other status stale\n", __LINE__); failures++; }
+        if (rp_code_length_msg_stale(NULL, "AB12", 4) != 0) { printf("FAIL %d: NULL status stale\n", __LINE__); failures++; }
+    }
     if (failures == 0) puts("naming: all passed");
     return failures != 0;
 }

@@ -96,3 +96,14 @@ int rp_code_near(const char *code, char (*out)[RP_CODE_NEAR_LEN], int max) {
     }
     return n;
 }
+
+void rp_code_length_msg(int length, char *out, size_t cap) {
+    snprintf(out, cap, "Code must be exactly %d letters or digits.", length);
+}
+
+int rp_code_length_msg_stale(const char *status, const char *code, int length) {
+    char msg[64];
+    if (status == NULL || code == NULL || (int)strlen(code) != length) return 0;
+    rp_code_length_msg(length, msg, sizeof(msg));
+    return strcmp(status, msg) == 0;
+}

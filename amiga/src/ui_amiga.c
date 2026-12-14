@@ -656,7 +656,9 @@ static void shell_table_new(shell_table *t, int ncols, const char *const *titles
     tags[0].ti_Tag = MUIA_Group_Horiz;
     tags[0].ti_Data = (ULONG)TRUE;
     t->list = MUI_NewObject((char *)"UP-List.mcc", UPA_List_CellHook, (ULONG)&t->hook, UPA_List_Columns, (ULONG)&t->cols, UPA_List_Title, (ULONG)TRUE,
-                            UPA_List_MaxRows, 3UL, UPA_List_Count, 0UL, UPA_List_Active, (ULONG)-1, TAG_DONE);
+                            UPA_List_MaxRows, 3UL,
+                            UPA_List_Count, 3UL /* height from the row count at open, set to the real count after open */,
+                            UPA_List_Active, (ULONG)-1, TAG_DONE);
     t->group = MUI_NewObject((char *)MUIC_Group, MUIA_Group_Child, (ULONG)t->list, MUIA_Group_Child,
                              (ULONG)MUI_NewObjectA((char *)MUIC_Group, tags),
                              TAG_DONE);
@@ -1408,7 +1410,7 @@ static int shell_render_release(const rp_group *groups, Object *group_cycle, Obj
     if (date[0] == '\0') shell_today(date, sizeof(date));
     rp_upper(code_txt, code, sizeof(code));
     if ((int)strlen(code) != g->code_length) {
-        snprintf(errmsg, sizeof(errmsg), "Code must be exactly %d letters or digits.", g->code_length);
+        rp_code_length_msg(g->code_length, errmsg, sizeof(errmsg));
         shell_err_at(SHELL_TAB_RELEASE, code_field);
         return shell_fail(err, errcap, errmsg);
     }
@@ -2603,6 +2605,7 @@ static int shell_main(void) {
     shell_fit_report(win, pages); /* ChangeWindowBox is deferred: the window line may still show the open size */
     SetAttrs(preview_list, UPA_List_Count, 0UL, TAG_DONE);
     SetAttrs(files_list, UPA_List_Count, 0UL, TAG_DONE);
+    for (i = 0; i < SHELL_TABLE_COUNT; i++) SetAttrs(g_tables[i].list, UPA_List_Count, (ULONG)g_tables[i].rows.n, TAG_DONE);
     shell_seed_status(status, &g_groups[open_group], code_field, format_cycle);
     shell_creators_refresh(g_groups[open_group].renderer == R_XINNOVATIONS);
     shell_system_prefill(platform_field);
@@ -2699,6 +2702,12 @@ static int shell_main(void) {
             if (id == ID_CODE && ga < (ULONG)g_ngroups) shell_code_filter(code_field, &g_groups[ga]);
             /* the number preview first; a code check that fires then replaces it with its verdict */
             if (g_seed_ok && ga < (ULONG)g_ngroups) shell_number_status(status, &g_groups[ga], code_field, format_cycle);
+            /* a preview's "Code must be exactly N" goes once the code has N characters, not at the next action */
+            else if (id == ID_CODE && ga < (ULONG)g_ngroups &&
+                     rp_code_length_msg_stale(shell_status_text(status), shell_field_text(code_field), g_groups[ga].code_length)) {
+                SetAttrs(status, UPA_Text_Contents, (ULONG) "", TAG_DONE);
+                shell_mark(NULL);
+            }
         }
         if (id == ID_CODE && !shell_code_arm()) shell_code_check(status, g_groups, group_cycle, code_field);
         if (shell_code_due()) shell_code_check(status, g_groups, group_cycle, code_field);

@@ -17,6 +17,13 @@ void rp_suggest_code(const char *name, int length, char *out, size_t cap);
  * ^[A-Z0-9]{n}$): letters upper-cased, anything but A-Z and 0-9 dropped, cut to length characters. */
 void rp_code_filter(const char *in, int length, char *out, size_t cap);
 
+/* The validation message for a code of the wrong length: "Code must be exactly N letters or digits." */
+void rp_code_length_msg(int length, char *out, size_t cap);
+
+/* 1 when status holds the code length message for length and code (as typed) now has that length: the message is
+ * stale and the status line should be refreshed. 0 otherwise (another message, or the code is still wrong). */
+int rp_code_length_msg_stale(const char *status, const char *code, int length);
+
 #define RP_CODE_NEAR_LEN 16
 /* Free-code candidates near a taken code, nearest first, each as long as code (the desktop has no such list): a
  * trailing number steps up then down (FB006 -> FB007 FB005 FB008 ...), a code without one swaps its last character
