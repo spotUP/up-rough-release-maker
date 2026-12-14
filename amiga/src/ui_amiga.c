@@ -738,10 +738,9 @@ static Object *shell_table_event(shell_table *t, int action) {
     }
     shell_table_flush(t);
     if (action == SHELL_TABLE_ADD) {
-        long r = rp_rtab_add(&t->rows);
-        if (r < 0) return NULL;
-        SetAttrs(t->list, UPA_List_Count, (ULONG)t->rows.n, TAG_DONE);
-        shell_table_pick(t, r);
+        /* Clear the fields with no row picked: the first keystroke makes the row (SHELL_TABLE_EDIT). Appending a blank
+         * row here left one behind whenever the user typed first and pressed Add after, as on any "fill in, Add" form. */
+        shell_table_pick(t, -1);
         return t->field[0];
     }
     if (action == SHELL_TABLE_UP || action == SHELL_TABLE_DOWN) {
